@@ -1,7 +1,13 @@
 <resources>
+
     <style name="MainActivityTheme.Starting" parent="Theme.SplashScreen">
         <item name="windowSplashScreenBackground">@android:color/black</item>
         <item name="windowSplashScreenAnimatedIcon">@drawable/splash_icon</item>
-        <item name="postSplashScreenTheme">@android:style/Theme.DeviceDefault</item>
+        <item name="postSplashScreenTheme">@style/MainActivityTheme</item>
+    </style>
+
+    <!-- Swipe-to-dismiss is off so a swipe mid-set can't close the app. Use the back button. -->
+    <style name="MainActivityTheme" parent="@android:style/Theme.DeviceDefault">
+        <item name="android:windowSwipeToDismiss">false</item>
     </style>
 </resources>
