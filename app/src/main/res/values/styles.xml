@@ -6,7 +6,7 @@
         <item name="postSplashScreenTheme">@style/MainActivityTheme</item>
     </style>
 
-    <!-- Swipe-to-dismiss is off so a swipe mid-set can't close the app. Use the back button. -->
+    <!-- A swipe mid-set shouldn't close the app -->
     <style name="MainActivityTheme" parent="@android:style/Theme.DeviceDefault">
         <item name="android:windowSwipeToDismiss">false</item>
     </style>

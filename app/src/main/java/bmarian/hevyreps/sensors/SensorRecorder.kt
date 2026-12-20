@@ -8,83 +8,57 @@ import android.hardware.SensorManager
 import android.os.Handler
 import android.os.HandlerThread
 
-/** One sensor reading. `t` is the event timestamp in nanoseconds (elapsed realtime). */
+private const val SAMPLING_PERIOD_US = 10_000
+
 data class Sample(val t: Long, val x: Float, val y: Float, val z: Float)
 
-/** Everything recorded during one set. Accelerometer in m/s², gyroscope in rad/s. */
 data class Recording(val accel: List<Sample>, val gyro: List<Sample>) {
-    val durationSec: Double
-        get() {
-            val all = accel + gyro
-            if (all.size < 2) return 0.0
-            return (all.maxOf { it.t } - all.minOf { it.t }) / 1e9
-        }
-
-    fun rateHz(samples: List<Sample>): Double {
-        if (samples.size < 2) return 0.0
-        return (samples.size - 1) / ((samples.last().t - samples.first().t) / 1e9)
-    }
+    val durationSec get() = maxOf(accel.durationSec, gyro.durationSec)
 }
 
-/**
- * Records raw accelerometer and gyroscope data on a background thread.
- * The screen must stay on while recording: most watches stop delivering
- * non-wakeup sensor events when the display turns off.
- */
-class SensorRecorder(context: Context) : SensorEventListener {
-    private val sensorManager = context.getSystemService(SensorManager::class.java)
-    val accelSensor: Sensor? = sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
-    val gyroSensor: Sensor? = sensorManager.getDefaultSensor(Sensor.TYPE_GYROSCOPE)
+val List<Sample>.durationSec get() = if (size < 2) 0.0 else (last().t - first().t) / 1e9
+val List<Sample>.rateHz get() = if (size < 2) 0.0 else (size - 1) / durationSec
 
-    private val lock = Any()
-    private val accel = ArrayList<Sample>(20_000)
-    private val gyro = ArrayList<Sample>(20_000)
+class SensorRecorder(context: Context) : SensorEventListener {
+    private val manager = context.getSystemService(SensorManager::class.java)
+    private val accelSensor = manager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+    private val gyroSensor = manager.getDefaultSensor(Sensor.TYPE_GYROSCOPE)
+    private val accel = ArrayList<Sample>()
+    private val gyro = ArrayList<Sample>()
     private var thread: HandlerThread? = null
 
-    @Volatile
-    var isRecording = false
-        private set
+    val hasGyro = gyroSensor != null
 
     fun start() {
-        if (isRecording) return
-        synchronized(lock) {
+        if (thread != null) return
+        synchronized(this) {
             accel.clear()
             gyro.clear()
         }
-        val t = HandlerThread("hevyreps-sensors").also { it.start() }
-        thread = t
-        val handler = Handler(t.looper)
-        accelSensor?.let { sensorManager.registerListener(this, it, SAMPLING_PERIOD_US, handler) }
-        gyroSensor?.let { sensorManager.registerListener(this, it, SAMPLING_PERIOD_US, handler) }
-        isRecording = true
+        val newThread = HandlerThread("sensors").apply { start() }
+        val handler = Handler(newThread.looper)
+        for (sensor in listOfNotNull(accelSensor, gyroSensor)) {
+            manager.registerListener(this, sensor, SAMPLING_PERIOD_US, handler)
+        }
+        thread = newThread
     }
 
     fun stop(): Recording {
-        if (isRecording) {
-            sensorManager.unregisterListener(this)
-            thread?.quitSafely()
-            thread = null
-            isRecording = false
-        }
+        manager.unregisterListener(this)
+        thread?.quitSafely()
+        thread = null
         return snapshot()
     }
 
-    fun snapshot(): Recording = synchronized(lock) { Recording(accel.toList(), gyro.toList()) }
+    @Synchronized
+    fun snapshot() = Recording(accel.toList(), gyro.toList())
 
+    @Synchronized
     override fun onSensorChanged(event: SensorEvent) {
-        val sample = Sample(event.timestamp, event.values[0], event.values[1], event.values[2])
-        synchronized(lock) {
-            when (event.sensor.type) {
-                Sensor.TYPE_ACCELEROMETER -> accel.add(sample)
-                Sensor.TYPE_GYROSCOPE -> gyro.add(sample)
-            }
-        }
+        val (x, y, z) = event.values
+        val samples = if (event.sensor.type == Sensor.TYPE_GYROSCOPE) gyro else accel
+        samples.add(Sample(event.timestamp, x, y, z))
     }
 
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
-
-    companion object {
-        /** 100 Hz. Rates up to 200 Hz need no extra permission. */
-        const val SAMPLING_PERIOD_US = 10_000
-    }
 }

@@ -20,28 +20,26 @@ import androidx.compose.ui.unit.dp
 import kotlin.math.abs
 import kotlin.math.sign
 
-/**
- * Calls [onStep] with 1 or -1 as the bezel or crown turns. A clicking bezel gives one step per
- * click; a smooth crown gives one per [CROWN_STEP] of scrolling. Takes focus when [active] turns
- * true, so it works again after a dialog or the text input closes.
- */
+private val CROWN_STEP = 24.dp
+
 @Composable
 fun Modifier.bezelSteps(active: Boolean, onStep: (Int) -> Unit): Modifier {
     val step by rememberUpdatedState(onStep)
     val focus = remember { FocusRequester() }
     val view = LocalView.current
-    val context = LocalContext.current
-    val clicks = remember { context.packageManager.hasSystemFeature("android.hardware.rotaryencoder.lowres") }
+    val packageManager = LocalContext.current.packageManager
+    // A clicking bezel sends one event per click, a smooth crown sends many small ones.
+    val clicks = remember { packageManager.hasSystemFeature("android.hardware.rotaryencoder.lowres") }
     val crownStep = with(LocalDensity.current) { CROWN_STEP.toPx() }
     var travelled by remember { mutableFloatStateOf(0f) }
 
     LaunchedEffect(active) { if (active) focus.requestFocus() }
 
     return this
-        .onRotaryScrollEvent { event ->
-            travelled += event.verticalScrollPixels
+        .onRotaryScrollEvent {
+            travelled += it.verticalScrollPixels
             if (travelled != 0f && (clicks || abs(travelled) >= crownStep)) {
-                step(sign(travelled).toInt())
+                step(travelled.sign.toInt())
                 travelled = 0f
                 view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
             }
@@ -50,5 +48,3 @@ fun Modifier.bezelSteps(active: Boolean, onStep: (Int) -> Unit): Modifier {
         .focusRequester(focus)
         .focusable()
 }
-
-private val CROWN_STEP = 24.dp

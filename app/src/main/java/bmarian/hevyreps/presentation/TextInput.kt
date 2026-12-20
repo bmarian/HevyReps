@@ -1,37 +1,32 @@
 package bmarian.hevyreps.presentation
 
-import android.app.Activity
 import android.app.RemoteInput
 import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult
 import androidx.compose.runtime.Composable
 import androidx.wear.input.RemoteInputIntentHelper
-import bmarian.hevyreps.data.Settings
 
 private const val KEY = "text"
+private const val MAX_LENGTH = 30
 
-/**
- * Returns a function that opens the watch's own text input (keyboard or voice) with the given
- * title. [onText] gets the cleaned text, and isn't called if nothing was entered.
- */
 @Composable
-fun rememberTextInput(onText: (String) -> Unit): (String) -> Unit {
-    val launcher = rememberLauncherForActivityResult(
-        ActivityResultContracts.StartActivityForResult(),
-    ) { result ->
-        val data = result.data
-        if (result.resultCode == Activity.RESULT_OK && data != null) {
-            val text = RemoteInput.getResultsFromIntent(data)?.getCharSequence(KEY)?.toString().orEmpty()
-            Settings.clean(text).takeIf { it.isNotEmpty() }?.let(onText)
-        }
+fun rememberTextInput(title: String, onText: (String) -> Unit): () -> Unit {
+    val launcher = rememberLauncherForActivityResult(StartActivityForResult()) { result ->
+        val text = result.data
+            ?.let { RemoteInput.getResultsFromIntent(it) }
+            ?.getCharSequence(KEY)
+            ?.let { clean(it) }
+        if (!text.isNullOrEmpty()) onText(text)
     }
-    return { title ->
+    return {
         val intent = RemoteInputIntentHelper.createActionRemoteInputIntent()
+        val input = RemoteInput.Builder(KEY).setLabel(title).build()
         RemoteInputIntentHelper.putTitleExtra(intent, title)
-        RemoteInputIntentHelper.putRemoteInputsExtra(
-            intent,
-            listOf(RemoteInput.Builder(KEY).setLabel(title).build()),
-        )
+        RemoteInputIntentHelper.putRemoteInputsExtra(intent, listOf(input))
         launcher.launch(intent)
     }
 }
+
+// Labels are saved on one line, separated by semicolons.
+private fun clean(text: CharSequence) =
+    text.replace(Regex("[;\\s]+"), " ").trim().take(MAX_LENGTH).trim()
