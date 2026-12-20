@@ -1,6 +1,7 @@
 # exercise=squat
 # exercise_name=Squat
 # labels=Marian
+# wrist=left
 # actual_reps=10
 # estimated_reps=10
 # estimate_source=gyro

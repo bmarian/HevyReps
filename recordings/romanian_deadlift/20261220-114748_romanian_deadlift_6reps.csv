@@ -1,6 +1,7 @@
 # exercise=romanian_deadlift
 # exercise_name=Romanian deadlift
 # labels=Marian;Mid-set pause
+# wrist=left
 # actual_reps=7
 # estimated_reps=7
 # estimate_source=accel

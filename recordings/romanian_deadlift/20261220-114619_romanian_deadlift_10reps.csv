@@ -1,6 +1,7 @@
 # exercise=romanian_deadlift
 # exercise_name=Romanian deadlift
 # labels=Marian
+# wrist=left
 # actual_reps=10
 # estimated_reps=11
 # estimate_source=accel

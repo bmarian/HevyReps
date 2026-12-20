@@ -1,6 +1,7 @@
 # exercise=military_press
 # exercise_name=Military press
 # labels=Marian
+# wrist=left
 # actual_reps=10
 # estimated_reps=11
 # estimate_source=accel

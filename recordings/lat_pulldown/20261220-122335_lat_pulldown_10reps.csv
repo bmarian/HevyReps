@@ -1,6 +1,7 @@
 # exercise=lat_pulldown
 # exercise_name=Lat pulldown
 # labels=Marian
+# wrist=left
 # actual_reps=10
 # estimated_reps=12
 # estimate_source=gyro

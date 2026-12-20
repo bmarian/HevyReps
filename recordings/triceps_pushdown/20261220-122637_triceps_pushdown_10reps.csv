@@ -1,6 +1,7 @@
 # exercise=triceps_pushdown
 # exercise_name=Triceps pushdown
 # labels=Marian;Messy start/end
+# wrist=left
 # actual_reps=10
 # estimated_reps=12
 # estimate_source=gyro

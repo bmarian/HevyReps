@@ -1,6 +1,7 @@
 # exercise=abductor
 # exercise_name=Abductor
 # labels=Ionut
+# wrist=right
 # actual_reps=10
 # estimated_reps=1
 # estimate_source=gyro

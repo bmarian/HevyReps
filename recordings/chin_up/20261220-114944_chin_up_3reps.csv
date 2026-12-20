@@ -1,6 +1,7 @@
 # exercise=chin_up
 # exercise_name=Chin up
 # labels=Ionut
+# wrist=right
 # actual_reps=3
 # estimated_reps=3
 # estimate_source=gyro
