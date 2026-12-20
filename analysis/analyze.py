@@ -19,7 +19,7 @@ import numpy as np
 FS = 50.0
 SEARCH_HZ = 10  # the search for the lifting part runs on a thinned-out signal, for speed
 SMOOTH_SEC = 0.25
-MIN_PERIOD_SEC = 1.0
+MIN_PERIOD_SEC = 0.7
 MAX_PERIOD_SEC = 8.0
 FIRST_PEAK_FRACTION = 0.8
 MIN_SEGMENT_SEC = 4
@@ -238,7 +238,7 @@ def main():
     ap.add_argument("--plot", action="store_true", help="save a PNG per set next to the CSVs")
     args = ap.parse_args()
 
-    files = sorted(args.folder.glob("*.csv"))
+    files = sorted(args.folder.rglob("*.csv"))
     if not files:
         sys.exit(f"No CSV files in {args.folder}")
 
@@ -266,7 +266,7 @@ def main():
                 stats[f"{name}_within1"] += err <= 1
                 stats[f"{name}_abs_err"] += err
         if args.plot:
-            plot(path, meta, {"gyro": g, "accel": a}, args.folder)
+            plot(path, meta, {"gyro": g, "accel": a}, path.parent)
 
     print("\nEach cell: exact / within 1 rep / mean abs error")
     print_table("exercise", per_ex, total)
