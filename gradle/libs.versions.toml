@@ -1,4 +1,5 @@
 [versions]
+wearInput = "1.1.0"
 agp = "9.5.3"
 playServicesWearable = "20.0.1"
 kotlin = "2.2.10"
@@ -11,6 +12,7 @@ activityCompose = "1.13.0"
 coreSplashscreen = "1.2.0"
 
 [libraries]
+wear-input = { group = "androidx.wear", name = "wear-input", version.ref = "wearInput" }
 play-services-wearable = { group = "com.google.android.gms", name = "play-services-wearable", version.ref = "playServicesWearable" }
 compose-bom = { group = "androidx.compose", name = "compose-bom", version.ref = "composeBom" }
 ui = { group = "androidx.compose.ui", name = "ui" }

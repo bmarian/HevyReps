@@ -13,7 +13,7 @@ import java.util.TimeZone
 /**
  * Saves each labeled set as a CSV under the app's external files folder:
  *   /sdcard/Android/data/bmarian.hevyreps/files/sets/
- * Pull them with: adb pull /sdcard/Android/data/bmarian.hevyreps/files/sets recordings
+ * Pull them with: adb pull /sdcard/Android/data/bmarian.hevyreps/files/sets/. recordings
  */
 class SetStorage(context: Context) {
     private val dir: File = File(context.getExternalFilesDir(null), "sets").apply { mkdirs() }
@@ -22,6 +22,7 @@ class SetStorage(context: Context) {
 
     fun save(
         exercise: Exercise,
+        labels: List<String>,
         actualReps: Int,
         estimate: RepCounter.Result,
         recording: Recording,
@@ -35,6 +36,7 @@ class SetStorage(context: Context) {
         file.bufferedWriter().use { out ->
             out.appendLine("# exercise=${exercise.id}")
             out.appendLine("# exercise_name=${exercise.name}")
+            out.appendLine("# labels=${labels.joinToString(";")}")
             out.appendLine("# actual_reps=$actualReps")
             out.appendLine("# estimated_reps=${estimate.reps}")
             out.appendLine("# estimate_source=${estimate.source}")

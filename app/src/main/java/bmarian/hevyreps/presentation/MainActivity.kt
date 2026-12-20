@@ -2,6 +2,7 @@ package bmarian.hevyreps.presentation
 
 import android.os.Bundle
 import android.os.SystemClock
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -10,7 +11,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -21,7 +21,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
@@ -30,6 +29,7 @@ import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
 import androidx.wear.compose.material3.AppScaffold
 import androidx.wear.compose.material3.Button
 import androidx.wear.compose.material3.ButtonDefaults
+import androidx.wear.compose.material3.CheckboxButton
 import androidx.wear.compose.material3.EdgeButton
 import androidx.wear.compose.material3.ListHeader
 import androidx.wear.compose.material3.MaterialTheme
@@ -37,8 +37,8 @@ import androidx.wear.compose.material3.ScreenScaffold
 import androidx.wear.compose.material3.Text
 import androidx.wear.compose.material3.TextButton
 import bmarian.hevyreps.data.Exercise
-import bmarian.hevyreps.data.POC_EXERCISES
 import bmarian.hevyreps.data.SetStorage
+import bmarian.hevyreps.data.Settings
 import bmarian.hevyreps.presentation.theme.HevyRepsTheme
 import bmarian.hevyreps.reps.RepCounter
 import bmarian.hevyreps.sensors.Recording
@@ -54,11 +54,15 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen()
         super.onCreate(savedInstanceState)
+        // Keep the screen on for as long as the app is open, so the watch doesn't go back to the
+        // clock between sets and sensor events keep arriving during them.
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         recorder = SensorRecorder(this)
         val storage = SetStorage(this)
+        val settings = Settings(this)
         setContent {
             HevyRepsTheme {
-                PocApp(recorder, storage)
+                PocApp(recorder, storage, settings)
             }
         }
     }
@@ -81,17 +85,24 @@ private sealed interface Screen {
 }
 
 @Composable
-fun PocApp(recorder: SensorRecorder, storage: SetStorage) {
+fun PocApp(recorder: SensorRecorder, storage: SetStorage, settings: Settings) {
     var screen by remember { mutableStateOf<Screen>(Screen.Pick) }
     var savedCount by remember { mutableIntStateOf(storage.savedCount()) }
+    var exercises by remember { mutableStateOf(settings.exercises()) }
+    var labels by remember { mutableStateOf(settings.labels()) }
     val scope = rememberCoroutineScope()
 
     AppScaffold {
         when (val s = screen) {
             Screen.Pick -> PickScreen(
+                exercises = exercises,
                 savedCount = savedCount,
                 hasGyro = recorder.gyroSensor != null,
                 onPick = { screen = Screen.Record(it) },
+                onAddExercise = {
+                    settings.addExercise(it)
+                    exercises = settings.exercises()
+                },
             )
 
             is Screen.Record -> RecordScreen(
@@ -106,38 +117,56 @@ fun PocApp(recorder: SensorRecorder, storage: SetStorage) {
                 },
             )
 
+            // Saving or discarding returns to the same exercise, ready for the next set.
             is Screen.Label -> LabelScreen(
                 exercise = s.exercise,
                 durationSec = s.recording.durationSec,
-                onSave = { actual ->
+                labels = labels,
+                onAddLabel = {
+                    settings.addLabel(it)
+                    labels = settings.labels()
+                },
+                onSave = { actual, setLabels ->
                     scope.launch {
                         withContext(Dispatchers.IO) {
-                            storage.save(s.exercise, actual, s.estimate, s.recording, s.startedAtMillis)
+                            storage.save(
+                                s.exercise, setLabels, actual,
+                                s.estimate, s.recording, s.startedAtMillis,
+                            )
                         }
                         savedCount = storage.savedCount()
-                        screen = Screen.Pick
+                        screen = Screen.Record(s.exercise)
                     }
                 },
-                onDiscard = { screen = Screen.Pick },
+                onDiscard = { screen = Screen.Record(s.exercise) },
             )
         }
     }
 }
 
 @Composable
-private fun PickScreen(savedCount: Int, hasGyro: Boolean, onPick: (Exercise) -> Unit) {
+private fun PickScreen(
+    exercises: List<Exercise>,
+    savedCount: Int,
+    hasGyro: Boolean,
+    onPick: (Exercise) -> Unit,
+    onAddExercise: (String) -> Unit,
+) {
+    val askExercise = rememberTextInput(onAddExercise)
     val listState = rememberTransformingLazyColumnState()
+
     ScreenScaffold(scrollState = listState) { contentPadding ->
         TransformingLazyColumn(contentPadding = contentPadding, state = listState) {
             item {
                 ListHeader(modifier = Modifier.fillMaxWidth()) { Text("Record a set") }
             }
-            items(POC_EXERCISES.size) { i ->
-                val exercise = POC_EXERCISES[i]
+            items(exercises.size) { i ->
+                val exercise = exercises[i]
                 Button(onClick = { onPick(exercise) }, modifier = Modifier.fillMaxWidth()) {
                     Text(exercise.name)
                 }
             }
+            item { SecondaryButton("Add exercise") { askExercise("New exercise") } }
             item {
                 Text(
                     text = "$savedCount sets saved" + if (hasGyro) "" else "\nNo gyroscope found",
@@ -148,6 +177,15 @@ private fun PickScreen(savedCount: Int, hasGyro: Boolean, onPick: (Exercise) -> 
             }
         }
     }
+}
+
+@Composable
+private fun SecondaryButton(text: String, onClick: () -> Unit) {
+    Button(
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth(),
+        colors = ButtonDefaults.filledTonalButtonColors(),
+    ) { Text(text) }
 }
 
 @Composable
@@ -163,13 +201,6 @@ private fun RecordScreen(
     var elapsedSec by remember { mutableIntStateOf(0) }
     var estimate by remember { mutableStateOf(RepCounter.Result.NONE) }
     val scope = rememberCoroutineScope()
-
-    // Keep the screen on while this screen is showing, so sensor events keep arriving.
-    val view = LocalView.current
-    DisposableEffect(Unit) {
-        view.keepScreenOn = true
-        onDispose { view.keepScreenOn = false }
-    }
 
     BackHandler(onBack = onCancel)
 
@@ -230,15 +261,15 @@ private fun RecordScreen(
                     style = MaterialTheme.typography.bodyMedium,
                 )
             }
-            item {
-                Text(
-                    text = if (recording) "${estimate.reps}" else "",
-                    modifier = Modifier.fillMaxWidth(),
-                    textAlign = TextAlign.Center,
-                    style = MaterialTheme.typography.displayLarge,
-                )
-            }
             if (recording) {
+                item {
+                    Text(
+                        text = "${estimate.reps}",
+                        modifier = Modifier.fillMaxWidth(),
+                        textAlign = TextAlign.Center,
+                        style = MaterialTheme.typography.displayLarge,
+                    )
+                }
                 item {
                     Text(
                         text = "estimated reps (${estimate.source})",
@@ -256,15 +287,29 @@ private fun RecordScreen(
 private fun LabelScreen(
     exercise: Exercise,
     durationSec: Double,
-    onSave: (Int) -> Unit,
+    labels: List<String>,
+    onAddLabel: (String) -> Unit,
+    onSave: (Int, List<String>) -> Unit,
     onDiscard: () -> Unit,
 ) {
     // Starts at 0, with the watch's estimate hidden, so the label stays independent of it.
     var actual by remember { mutableIntStateOf(0) }
     var saving by remember { mutableStateOf(false) }
+    var selected by remember { mutableStateOf(emptySet<String>()) }
+    val askLabel = rememberTextInput { text ->
+        onAddLabel(text)
+        // Select it, matching an existing label that differs only in case.
+        selected = selected + (labels.firstOrNull { it.equals(text, ignoreCase = true) } ?: text)
+    }
+    val listState = rememberTransformingLazyColumnState()
+    val canSave = !saving && (actual > 0 || exercise.allowZeroReps)
+    val save = {
+        saving = true
+        onSave(actual, labels.filter { it in selected })
+    }
+
     BackHandler(onBack = onDiscard)
 
-    val listState = rememberTransformingLazyColumnState()
     ScreenScaffold(scrollState = listState) { contentPadding ->
         TransformingLazyColumn(contentPadding = contentPadding, state = listState) {
             item {
@@ -289,23 +334,27 @@ private fun LabelScreen(
                     TextButton(onClick = { actual++ }) { Text("+") }
                 }
             }
+            item { SaveButton(canSave, save) }
             item {
-                Button(
-                    onClick = {
-                        saving = true
-                        onSave(actual)
-                    },
-                    enabled = !saving && actual > 0,
-                    modifier = Modifier.fillMaxWidth(),
-                ) { Text("Save set") }
+                ListHeader(modifier = Modifier.fillMaxWidth()) { Text("Labels (optional)") }
             }
-            item {
-                Button(
-                    onClick = onDiscard,
+            items(labels.size) { i ->
+                val label = labels[i]
+                CheckboxButton(
+                    checked = label in selected,
+                    onCheckedChange = { selected = if (it) selected + label else selected - label },
                     modifier = Modifier.fillMaxWidth(),
-                    colors = ButtonDefaults.filledTonalButtonColors(),
-                ) { Text("Discard") }
+                ) { Text(label) }
             }
+            item { SecondaryButton("Add label") { askLabel("New label") } }
+            // Repeated here so there's no need to scroll back up after picking labels.
+            item { SaveButton(canSave, save) }
+            item { SecondaryButton("Discard", onDiscard) }
         }
     }
+}
+
+@Composable
+private fun SaveButton(enabled: Boolean, onClick: () -> Unit) {
+    Button(onClick = onClick, enabled = enabled, modifier = Modifier.fillMaxWidth()) { Text("Save set") }
 }
