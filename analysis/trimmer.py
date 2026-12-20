@@ -122,7 +122,7 @@ def _cycle_vec(Z, fs, a, b, n=64):
     return np.column_stack([np.interp(v, u, seg[:, c]) for c in range(Z.shape[1])]).ravel()
 
 
-def refine_segment(X, fs, seg, period, corr_thr=0.6, lp_hz=6.0, hp_hz=0.2, verbose=True):
+def refine_segment(X, fs, seg, period, corr_thr=0.5, max_miss=1, lp_hz=6.0, hp_hz=0.2, verbose=True):
     """
     Cycle-by-cycle template matching.
       1. Build a landmark signal (PC1 of the smoothed, standardized channels).
@@ -164,28 +164,28 @@ def refine_segment(X, fs, seg, period, corr_thr=0.6, lp_hz=6.0, hp_hz=0.2, verbo
         c = lm[np.abs(lm - exp) < 0.35 * P]
         return c[np.argmin(np.abs(c - exp))] if len(c) else exp   # fall back to expected
 
-    # walk backwards
-    start = lm_core[0]
-    while True:
-        prev = next_landmark(start, -1)
-        v = _cycle_vec(Z, fs, prev, start)
-        if v is None:
-            break
-        r = corr(v); table.append((prev, start, r))
-        if r < corr_thr:
-            break
-        start = prev
-    # walk forwards
-    end = lm_core[-1]
-    while True:
-        nxt = next_landmark(end, +1)
-        v = _cycle_vec(Z, fs, end, nxt)
-        if v is None:
-            break
-        r = corr(v); table.append((end, nxt, r))
-        if r < corr_thr:
-            break
-        end = nxt
+    def walk(cur, direction):
+        """Step outward cycle by cycle. A cycle that fails the correlation test
+        is tolerated (up to max_miss in a row) if a good cycle follows it."""
+        best, probe, misses = cur, cur, 0
+        while True:
+            nxt = next_landmark(probe, direction)
+            a, b = (nxt, probe) if direction < 0 else (probe, nxt)
+            v = _cycle_vec(Z, fs, a, b)
+            if v is None:
+                break
+            r = corr(v); table.append((a, b, r))
+            if r >= corr_thr:
+                best, misses = nxt, 0
+            else:
+                misses += 1
+                if misses > max_miss:
+                    break
+            probe = nxt
+        return best
+
+    start = walk(lm_core[0], -1)
+    end = walk(lm_core[-1], +1)
 
     # trim start back to motion onset using RMS envelope of the core-normalized signal
     env = np.sqrt(np.convolve((Z ** 2).sum(1), np.ones(int(0.25 * fs)) / int(0.25 * fs), "same"))
@@ -197,7 +197,7 @@ def refine_segment(X, fs, seg, period, corr_thr=0.6, lp_hz=6.0, hp_hz=0.2, verbo
     onset = max(i / fs, 0.0)
     if verbose:
         for a, b, r in sorted(table):
-            print(f"   cycle {a:6.2f} -> {b:6.2f}  corr={r:5.2f}  {'ok' if r >= corr_thr else 'REJECT'}")
+            print(f"   cycle {a:6.2f} -> {b:6.2f}  corr={r:5.2f}  {'ok' if r >= corr_thr else 'miss'}")
     return min(onset, start), end, sorted(table)
 
 
@@ -209,23 +209,38 @@ def process_file(path, out_dir, fs=100.0, verbose=False):
     import matplotlib.pyplot as plt
 
     t, X = load_imu(path, fs)
-    kw = dict(win_s=6.0, hop_s=0.25, pmin=0.8, pmax=2.5)
+    kw = dict(win_s=7.0, hop_s=0.25, pmin=0.8, pmax=3.0)
     tc, score, period = periodicity_score(X, fs, **kw)
 
-    thr_noise = surrogate_threshold(X, fs, **kw)
-    hi_thr = max(thr_noise, 0.5)
-    lo_thr = 0.8 * hi_thr
+    thr_noise = surrogate_threshold(X, fs, q=97, **kw)
+    hi_thr = max(thr_noise, 0.45)
+    lo_thr = 0.6 * hi_thr                      # lenient: favour recall over precision
 
-    coarse = hysteresis_segments(tc, score, hi_thr, lo_thr)
-    segs, rows = [], []
+    coarse = hysteresis_segments(tc, score, hi_thr, lo_thr, min_dur=2.0, max_gap=3.0)
+    PAD = 0.5                                   # extra margin, in periods, on both sides
+    cand = []                                   # (start, end, period, cycles)
     for s, e in coarse:
         m = (tc >= s) & (tc <= e)
         P = np.nanmedian(period[m])
         try:
             rs, re_, table = refine_segment(X, fs, (s, e), P, verbose=verbose)
-            n_ok = sum(r >= 0.6 for _, _, r in table)
-        except AssertionError:          # core too short for a template: keep coarse
+            n_ok = sum(r >= 0.5 for _, _, r in table)
+            rs, re_ = min(rs, s), max(re_, e)   # refinement may only grow the segment
+        except AssertionError:                  # core too short for a template: keep coarse
             rs, re_, n_ok = s, e, 0
+        cand.append([max(rs - PAD * P, 0.0), min(re_ + PAD * P, t[-1]), P, n_ok])
+
+    merged = []                                 # merge overlapping / nearby pieces
+    for c in sorted(cand):
+        if merged and c[0] - merged[-1][1] <= 1.5 * max(c[2], merged[-1][2]):
+            merged[-1][1] = max(merged[-1][1], c[1])
+            merged[-1][3] += c[3]
+            merged[-1][2] = (merged[-1][2] + c[2]) / 2
+        else:
+            merged.append(c)
+
+    segs, rows = [], []
+    for rs, re_, P, n_ok in merged:
         segs.append((rs, re_))
         rows.append(dict(file=os.path.basename(path), start_s=round(rs, 2), end_s=round(re_, 2),
                          duration_s=round(re_ - rs, 2), period_s=round(P, 2), cycles=n_ok))
@@ -256,7 +271,7 @@ def process_file(path, out_dir, fs=100.0, verbose=False):
             a0 = 2 * (k + 1)
             for r, (cols, lab) in enumerate(sensors):
                 axs[a0 + r].plot(t[m] - s, X[m][:, cols], lw=.7)
-                axs[a0 + r].set_ylabel(lab); axs[a0 + r].set_ylim(ylim[r])
+                axs[a0 + r].set_ylabel(lab)           # y-axis left on auto for the cropped view
                 axs[a0 + r].set_xlim(0, e - s)
             axs[a0].set_title(f"AFTER: {s:.1f}-{e:.1f}s ({e - s:.1f}s, {rows[k]['cycles']} cycles)",
                               fontsize=10)
