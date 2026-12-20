@@ -24,6 +24,8 @@ PEAK_DIST_FRACTION = 0.6
 PEAK_THRESHOLD_SD = 0.3
 FIRST_PEAK_FRACTION = 0.8
 
+LOW_REPS = 4  # sets this short get their own row in the summary
+
 
 def load(path):
     meta, rows = {}, {"a": [], "g": []}
@@ -155,7 +157,8 @@ def main():
     if not files:
         sys.exit(f"No CSV files in {args.folder}")
 
-    per_ex = collections.defaultdict(lambda: collections.Counter())
+    per_ex, per_label = (collections.defaultdict(collections.Counter) for _ in range(2))
+    total = collections.Counter()
     print(f"{'file':44} {'actual':>6} {'auto':>5} {'gyro':>5} {'accel':>5}  src")
     for path in files:
         meta, data = load(path)
@@ -166,25 +169,42 @@ def main():
         print(f"{path.name[:44]:44} {actual:6d} "
               + " ".join(f"{(r['reps'] if r else '-'):>5}" for r in row.values())
               + f"  {best['source'] if best else '-'}")
-        stats = per_ex[meta.get("exercise_name", meta.get("exercise", "?"))]
-        stats["sets"] += 1
-        for name, r in row.items():
-            if r is None:
-                continue
-            err = abs(r["reps"] - actual)
-            stats[f"{name}_exact"] += err == 0
-            stats[f"{name}_within1"] += err <= 1
-            stats[f"{name}_abs_err"] += err
+        groups = [per_ex[meta.get("exercise_name", meta.get("exercise", "?"))]]
+        if actual > 0:  # "Not lifting" recordings only count in their own row
+            groups += [total] + [per_label[k] for k in label_groups(meta, actual)]
+        for stats in groups:
+            stats["sets"] += 1
+            for name, r in row.items():
+                # No result shows as 0 reps on the watch, so score it as 0.
+                err = abs((r["reps"] if r else 0) - actual)
+                stats[f"{name}_exact"] += err == 0
+                stats[f"{name}_within1"] += err <= 1
+                stats[f"{name}_abs_err"] += err
         if args.plot:
             plot(path, meta, {"gyro": g, "accel": a}, args.folder)
 
-    print("\nPer exercise: exact / within 1 rep / mean abs error")
-    print(f"{'exercise':18} {'sets':>4}  {'auto':>18}  {'gyro':>18}  {'accel':>18}")
-    total = collections.Counter()
-    for ex, st in sorted(per_ex.items()):
-        total.update(st)
-        print(f"{ex[:18]:18} {st['sets']:4d}  " + "  ".join(fmt(st, k) for k in ("auto", "gyro", "accel")))
-    print(f"{'ALL':18} {total['sets']:4d}  " + "  ".join(fmt(total, k) for k in ("auto", "gyro", "accel")))
+    print("\nEach cell: exact / within 1 rep / mean abs error")
+    print_table("exercise", per_ex, total)
+    print_table("label", per_label)
+
+
+def label_groups(meta, actual):
+    """Labels picked on the watch, plus "Low reps" worked out from the count."""
+    found = [x for x in meta.get("labels", "").split(";") if x]
+    if actual <= LOW_REPS:
+        found.append(f"Low reps (1-{LOW_REPS})")
+    return found or ["No label"]
+
+
+def print_table(title, groups, total=None):
+    rows = sorted(groups.items())
+    if total and total["sets"]:
+        rows.append(("ALL LIFTS", total))
+    if not rows:
+        return
+    print(f"\n{title:30} {'sets':>4}  {'auto':>18}  {'gyro':>18}  {'accel':>18}")
+    for name, st in rows:
+        print(f"{name[:30]:30} {st['sets']:4d}  " + "  ".join(fmt(st, k) for k in ("auto", "gyro", "accel")))
 
 
 def fmt(st, k):
