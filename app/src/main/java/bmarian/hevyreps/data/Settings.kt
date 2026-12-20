@@ -10,12 +10,17 @@ class Settings(context: Context) {
     /** Typed labels come first, since names get used on every set. */
     fun labels(): List<String> = (readList("labels") + DEFAULT_LABELS).distinctBy { it.lowercase() }
 
+    /** Typed labels, mostly names, stay ticked from set to set. Built-in ones start unticked. */
+    var stickyLabels: Set<String>
+        get() = readList("sticky_labels").toSet()
+        set(value) = prefs.edit { putString("sticky_labels", (value - DEFAULT_LABELS.toSet()).joinToString("\n")) }
+
     fun addLabel(label: String) = appendTo("labels", label)
 
-    fun exercises(): List<Exercise> =
-        (DEFAULT_EXERCISES + readList("exercises").map { Exercise.custom(it) }).distinctBy { it.id }
+    fun exercises(day: TrainingDay): List<Exercise> =
+        (day.exercises + readList("exercises_${day.id}").map { Exercise.custom(it) }).distinctBy { it.id }
 
-    fun addExercise(name: String) = appendTo("exercises", name)
+    fun addExercise(day: TrainingDay, name: String) = appendTo("exercises_${day.id}", name)
 
     private fun readList(key: String): List<String> =
         prefs.getString(key, null)?.split("\n")?.filter { it.isNotBlank() } ?: emptyList()

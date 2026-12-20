@@ -23,7 +23,7 @@ object RepCounter {
     private const val FS = 50.0
     private const val SEARCH_HZ = 10
     private const val SMOOTH_SEC = 0.25
-    private const val MIN_PERIOD_SEC = 1.0
+    private const val MIN_PERIOD_SEC = 0.7
     private const val MAX_PERIOD_SEC = 8.0
     private const val FIRST_PEAK_FRACTION = 0.8
     private const val MIN_SEGMENT_SEC = 4

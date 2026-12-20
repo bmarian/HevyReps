@@ -11,14 +11,14 @@ import java.util.Locale
 import java.util.TimeZone
 
 /**
- * Saves each labeled set as a CSV under the app's external files folder:
- *   /sdcard/Android/data/bmarian.hevyreps/files/sets/
- * Pull them with: adb pull /sdcard/Android/data/bmarian.hevyreps/files/sets/. recordings
+ * Saves each labeled set as a CSV, in a folder per exercise, under the app's external files folder:
+ *   /sdcard/Android/data/bmarian.hevyreps/files/sets/<exercise>/
+ * POC_README.md says how to copy them off the watch.
  */
 class SetStorage(context: Context) {
     private val dir: File = File(context.getExternalFilesDir(null), "sets").apply { mkdirs() }
 
-    fun savedCount(): Int = dir.listFiles { f -> f.extension == "csv" }?.size ?: 0
+    fun savedCount(): Int = dir.walk().count { it.extension == "csv" }
 
     fun save(
         exercise: Exercise,
@@ -32,7 +32,8 @@ class SetStorage(context: Context) {
         val iso = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US)
             .apply { timeZone = TimeZone.getTimeZone("UTC") }
             .format(Date(startedAtMillis))
-        val file = File(dir, "${stamp}_${exercise.id}_${actualReps}reps.csv")
+        val folder = File(dir, exercise.id).apply { mkdirs() }
+        val file = File(folder, "${stamp}_${exercise.id}_${actualReps}reps.csv")
         file.bufferedWriter().use { out ->
             out.appendLine("# exercise=${exercise.id}")
             out.appendLine("# exercise_name=${exercise.name}")

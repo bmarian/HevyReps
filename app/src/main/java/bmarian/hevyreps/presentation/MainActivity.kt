@@ -26,6 +26,8 @@ import androidx.compose.ui.unit.dp
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
 import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
+import androidx.wear.compose.material3.AlertDialog
+import androidx.wear.compose.material3.AlertDialogDefaults
 import androidx.wear.compose.material3.AppScaffold
 import androidx.wear.compose.material3.Button
 import androidx.wear.compose.material3.ButtonDefaults
@@ -37,8 +39,11 @@ import androidx.wear.compose.material3.ScreenScaffold
 import androidx.wear.compose.material3.Text
 import androidx.wear.compose.material3.TextButton
 import bmarian.hevyreps.data.Exercise
+import bmarian.hevyreps.data.NOT_LIFTING
 import bmarian.hevyreps.data.SetStorage
 import bmarian.hevyreps.data.Settings
+import bmarian.hevyreps.data.TRAINING_DAYS
+import bmarian.hevyreps.data.TrainingDay
 import bmarian.hevyreps.presentation.theme.HevyRepsTheme
 import bmarian.hevyreps.reps.RepCounter
 import bmarian.hevyreps.sensors.Recording
@@ -74,9 +79,11 @@ class MainActivity : ComponentActivity() {
 }
 
 private sealed interface Screen {
-    data object Pick : Screen
-    data class Record(val exercise: Exercise) : Screen
+    data object Days : Screen
+    data class Pick(val day: TrainingDay) : Screen
+    data class Record(val day: TrainingDay, val exercise: Exercise) : Screen
     data class Label(
+        val day: TrainingDay,
         val exercise: Exercise,
         val recording: Recording,
         val estimate: RepCounter.Result,
@@ -86,34 +93,43 @@ private sealed interface Screen {
 
 @Composable
 fun PocApp(recorder: SensorRecorder, storage: SetStorage, settings: Settings) {
-    var screen by remember { mutableStateOf<Screen>(Screen.Pick) }
+    var screen by remember { mutableStateOf<Screen>(Screen.Days) }
     var savedCount by remember { mutableIntStateOf(storage.savedCount()) }
-    var exercises by remember { mutableStateOf(settings.exercises()) }
     var labels by remember { mutableStateOf(settings.labels()) }
     val scope = rememberCoroutineScope()
 
     AppScaffold {
         when (val s = screen) {
-            Screen.Pick -> PickScreen(
-                exercises = exercises,
+            Screen.Days -> DaysScreen(
                 savedCount = savedCount,
                 hasGyro = recorder.gyroSensor != null,
-                onPick = { screen = Screen.Record(it) },
-                onAddExercise = {
-                    settings.addExercise(it)
-                    exercises = settings.exercises()
-                },
+                onPick = { screen = Screen.Pick(it) },
             )
+
+            is Screen.Pick -> {
+                var exercises by remember(s.day) { mutableStateOf(settings.exercises(s.day)) }
+                PickScreen(
+                    title = s.day.name,
+                    exercises = exercises,
+                    onPick = { screen = Screen.Record(s.day, it) },
+                    onAddExercise = {
+                        settings.addExercise(s.day, it)
+                        exercises = settings.exercises(s.day)
+                    },
+                    onBack = { screen = Screen.Days },
+                )
+            }
 
             is Screen.Record -> RecordScreen(
                 exercise = s.exercise,
+                stickyLabels = settings.stickyLabels,
                 recorder = recorder,
                 onCancel = {
                     recorder.stop()
-                    screen = Screen.Pick
+                    screen = Screen.Pick(s.day)
                 },
                 onFinished = { recording, estimate, startedAt ->
-                    screen = Screen.Label(s.exercise, recording, estimate, startedAt)
+                    screen = Screen.Label(s.day, s.exercise, recording, estimate, startedAt)
                 },
             )
 
@@ -122,6 +138,8 @@ fun PocApp(recorder: SensorRecorder, storage: SetStorage, settings: Settings) {
                 exercise = s.exercise,
                 durationSec = s.recording.durationSec,
                 labels = labels,
+                stickyLabels = settings.stickyLabels,
+                onSelectionChange = { settings.stickyLabels = it },
                 onAddLabel = {
                     settings.addLabel(it)
                     labels = settings.labels()
@@ -135,38 +153,27 @@ fun PocApp(recorder: SensorRecorder, storage: SetStorage, settings: Settings) {
                             )
                         }
                         savedCount = storage.savedCount()
-                        screen = Screen.Record(s.exercise)
+                        screen = Screen.Record(s.day, s.exercise)
                     }
                 },
-                onDiscard = { screen = Screen.Record(s.exercise) },
+                onDiscard = { screen = Screen.Record(s.day, s.exercise) },
             )
         }
     }
 }
 
 @Composable
-private fun PickScreen(
-    exercises: List<Exercise>,
-    savedCount: Int,
-    hasGyro: Boolean,
-    onPick: (Exercise) -> Unit,
-    onAddExercise: (String) -> Unit,
-) {
-    val askExercise = rememberTextInput(onAddExercise)
+private fun DaysScreen(savedCount: Int, hasGyro: Boolean, onPick: (TrainingDay) -> Unit) {
     val listState = rememberTransformingLazyColumnState()
-
     ScreenScaffold(scrollState = listState) { contentPadding ->
         TransformingLazyColumn(contentPadding = contentPadding, state = listState) {
             item {
-                ListHeader(modifier = Modifier.fillMaxWidth()) { Text("Record a set") }
+                ListHeader(modifier = Modifier.fillMaxWidth()) { Text("Today's training") }
             }
-            items(exercises.size) { i ->
-                val exercise = exercises[i]
-                Button(onClick = { onPick(exercise) }, modifier = Modifier.fillMaxWidth()) {
-                    Text(exercise.name)
-                }
+            items(TRAINING_DAYS.size) { i ->
+                val day = TRAINING_DAYS[i]
+                Button(onClick = { onPick(day) }, modifier = Modifier.fillMaxWidth()) { Text(day.name) }
             }
-            item { SecondaryButton("Add exercise") { askExercise("New exercise") } }
             item {
                 Text(
                     text = "$savedCount sets saved" + if (hasGyro) "" else "\nNo gyroscope found",
@@ -175,6 +182,34 @@ private fun PickScreen(
                     style = MaterialTheme.typography.bodySmall,
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun PickScreen(
+    title: String,
+    exercises: List<Exercise>,
+    onPick: (Exercise) -> Unit,
+    onAddExercise: (String) -> Unit,
+    onBack: () -> Unit,
+) {
+    BackHandler(onBack = onBack)
+    val askExercise = rememberTextInput(onAddExercise)
+    val listState = rememberTransformingLazyColumnState()
+    ScreenScaffold(scrollState = listState) { contentPadding ->
+        TransformingLazyColumn(contentPadding = contentPadding, state = listState) {
+            item {
+                ListHeader(modifier = Modifier.fillMaxWidth()) { Text(title) }
+            }
+            items(exercises.size) { i ->
+                val exercise = exercises[i]
+                Button(onClick = { onPick(exercise) }, modifier = Modifier.fillMaxWidth()) {
+                    Text(exercise.name)
+                }
+            }
+            item { SecondaryButton(NOT_LIFTING.name) { onPick(NOT_LIFTING) } }
+            item { SecondaryButton("Add exercise") { askExercise("New exercise") } }
         }
     }
 }
@@ -191,6 +226,7 @@ private fun SecondaryButton(text: String, onClick: () -> Unit) {
 @Composable
 private fun RecordScreen(
     exercise: Exercise,
+    stickyLabels: Set<String>,
     recorder: SensorRecorder,
     onCancel: () -> Unit,
     onFinished: (Recording, RepCounter.Result, Long) -> Unit,
@@ -202,7 +238,9 @@ private fun RecordScreen(
     var estimate by remember { mutableStateOf(RepCounter.Result.NONE) }
     val scope = rememberCoroutineScope()
 
-    BackHandler(onBack = onCancel)
+    var confirming by remember { mutableStateOf(false) }
+    BackHandler { if (recording) confirming = true else onCancel() }
+    ConfirmDiscard(visible = confirming, onDismiss = { confirming = false }, onDiscard = onCancel)
 
     // Live estimate, recomputed once a second over the whole set so far.
     LaunchedEffect(recording) {
@@ -255,7 +293,7 @@ private fun RecordScreen(
             }
             item {
                 Text(
-                    text = if (recording) "${elapsedSec}s" else "Tap Start, then lift",
+                    text = if (recording) "${elapsedSec}s" else (stickyLabels + "Tap Start, then lift").joinToString("\n"),
                     modifier = Modifier.fillMaxWidth(),
                     textAlign = TextAlign.Center,
                     style = MaterialTheme.typography.bodyMedium,
@@ -288,6 +326,8 @@ private fun LabelScreen(
     exercise: Exercise,
     durationSec: Double,
     labels: List<String>,
+    stickyLabels: Set<String>,
+    onSelectionChange: (Set<String>) -> Unit,
     onAddLabel: (String) -> Unit,
     onSave: (Int, List<String>) -> Unit,
     onDiscard: () -> Unit,
@@ -295,11 +335,16 @@ private fun LabelScreen(
     // Starts at 0, with the watch's estimate hidden, so the label stays independent of it.
     var actual by remember { mutableIntStateOf(0) }
     var saving by remember { mutableStateOf(false) }
-    var selected by remember { mutableStateOf(emptySet<String>()) }
+    var selected by remember { mutableStateOf(stickyLabels) }
+    var confirming by remember { mutableStateOf(false) }
+    val select = { new: Set<String> ->
+        selected = new
+        onSelectionChange(new)
+    }
     val askLabel = rememberTextInput { text ->
         onAddLabel(text)
         // Select it, matching an existing label that differs only in case.
-        selected = selected + (labels.firstOrNull { it.equals(text, ignoreCase = true) } ?: text)
+        select(selected + (labels.firstOrNull { it.equals(text, ignoreCase = true) } ?: text))
     }
     val listState = rememberTransformingLazyColumnState()
     val canSave = !saving && (actual > 0 || exercise.allowZeroReps)
@@ -308,10 +353,17 @@ private fun LabelScreen(
         onSave(actual, labels.filter { it in selected })
     }
 
-    BackHandler(onBack = onDiscard)
+    BackHandler { confirming = true }
+    ConfirmDiscard(visible = confirming, onDismiss = { confirming = false }, onDiscard = onDiscard)
 
     ScreenScaffold(scrollState = listState) { contentPadding ->
-        TransformingLazyColumn(contentPadding = contentPadding, state = listState) {
+        TransformingLazyColumn(
+            contentPadding = contentPadding,
+            state = listState,
+            // The bezel sets the count here, so the list scrolls by touch only.
+            rotaryScrollableBehavior = null,
+            modifier = Modifier.bezelSteps(active = !confirming) { actual = (actual + it).coerceAtLeast(0) },
+        ) {
             item {
                 ListHeader(modifier = Modifier.fillMaxWidth()) { Text("How many reps?") }
             }
@@ -342,16 +394,28 @@ private fun LabelScreen(
                 val label = labels[i]
                 CheckboxButton(
                     checked = label in selected,
-                    onCheckedChange = { selected = if (it) selected + label else selected - label },
+                    onCheckedChange = { select(if (it) selected + label else selected - label) },
                     modifier = Modifier.fillMaxWidth(),
                 ) { Text(label) }
             }
             item { SecondaryButton("Add label") { askLabel("New label") } }
             // Repeated here so there's no need to scroll back up after picking labels.
             item { SaveButton(canSave, save) }
-            item { SecondaryButton("Discard", onDiscard) }
+            item { SecondaryButton("Discard") { confirming = true } }
         }
     }
+}
+
+/** Asks before throwing a set away. A recording keeps running while this is open. */
+@Composable
+private fun ConfirmDiscard(visible: Boolean, onDismiss: () -> Unit, onDiscard: () -> Unit) {
+    AlertDialog(
+        visible = visible,
+        onDismissRequest = onDismiss,
+        title = { Text("Discard this set?") },
+        confirmButton = { AlertDialogDefaults.ConfirmButton(onClick = onDiscard) },
+        dismissButton = { AlertDialogDefaults.DismissButton(onClick = onDismiss) },
+    )
 }
 
 @Composable
