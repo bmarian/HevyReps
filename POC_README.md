@@ -47,6 +47,8 @@ For each set, the script prints the real count and what the counter found using 
 
 ## Tuning
 
+The counter first finds the stretch of the recording that repeats best (shaded in the plots), then counts peaks there, so setup and racking are mostly ignored. It uses whichever sensor gives the more regular reps. It needs at least 4 seconds of data and a repeating pattern, so sets of 1 to 3 reps are unreliable.
+
 The constants at the top of `analysis/analyze.py` match those in `app/src/main/java/bmarian/hevyreps/reps/RepCounter.kt`. Tune them in Python against your recordings, then copy the winners into the Kotlin file.
 
 A rough bar for "good enough": at least 90% of sets within 1 rep on the main lifts. Below that, try per-exercise settings, a set-start and set-end trim, or a small trained model on your labeled data.
