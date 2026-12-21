@@ -17,9 +17,12 @@ import bmarian.hevyreps.data.Exercise
 import bmarian.hevyreps.data.SetStorage
 import bmarian.hevyreps.data.Settings
 import bmarian.hevyreps.data.TrainingDay
+import bmarian.hevyreps.hevy.HevyAuth
+import bmarian.hevyreps.hevy.HevyException
 import bmarian.hevyreps.reps.RepCounter
 import bmarian.hevyreps.sensors.Recording
 import bmarian.hevyreps.sensors.SensorRecorder
+import java.io.IOException
 import java.time.Instant
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -36,9 +39,10 @@ class MainActivity : ComponentActivity() {
         recorder = SensorRecorder(this)
         val storage = SetStorage(this)
         val settings = Settings(this)
+        val hevy = HevyAuth(this)
         setContent {
             MaterialTheme {
-                HevyRepsApp(recorder, storage, settings)
+                HevyRepsApp(recorder, storage, settings, hevy)
             }
         }
     }
@@ -63,9 +67,12 @@ private sealed interface Screen {
 }
 
 @Composable
-private fun HevyRepsApp(recorder: SensorRecorder, storage: SetStorage, settings: Settings) {
+private fun HevyRepsApp(recorder: SensorRecorder, storage: SetStorage, settings: Settings, hevy: HevyAuth) {
     var screen by remember { mutableStateOf<Screen>(Screen.Days) }
     var testMode by remember { mutableStateOf(settings.testMode) }
+    var hevyUser by remember { mutableStateOf(hevy.username) }
+    var hevyStatus by remember { mutableStateOf<String?>(null) }
+    var connecting by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
     AppScaffold {
@@ -74,11 +81,34 @@ private fun HevyRepsApp(recorder: SensorRecorder, storage: SetStorage, settings:
                 savedCount = remember { storage.savedCount() },
                 hasGyro = recorder.hasGyro,
                 testMode = testMode,
+                hevyUser = hevyUser,
+                hevyStatus = hevyStatus,
+                connecting = connecting,
                 onTestModeChange = {
                     testMode = it
                     settings.testMode = it
                 },
                 onPick = { screen = Screen.Exercises(it) },
+                onConnect = {
+                    connecting = true
+                    hevyStatus = null
+                    scope.launch {
+                        try {
+                            hevy.connect()
+                            hevyUser = hevy.username
+                        } catch (e: HevyException) {
+                            hevyStatus = e.message
+                        } catch (_: IOException) {
+                            hevyStatus = "No connection"
+                        } finally {
+                            connecting = false
+                        }
+                    }
+                },
+                onDisconnect = {
+                    hevy.disconnect()
+                    hevyUser = null
+                },
             )
 
             is Screen.Exercises -> {

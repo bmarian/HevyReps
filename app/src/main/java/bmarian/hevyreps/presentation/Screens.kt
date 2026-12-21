@@ -54,14 +54,32 @@ fun DaysScreen(
     savedCount: Int,
     hasGyro: Boolean,
     testMode: Boolean,
+    hevyUser: String?,
+    hevyStatus: String?,
+    connecting: Boolean,
     onTestModeChange: (Boolean) -> Unit,
     onPick: (TrainingDay) -> Unit,
+    onConnect: () -> Unit,
+    onDisconnect: () -> Unit,
 ) {
+    var disconnecting by remember { mutableStateOf(false) }
+    Confirm("Disconnect Hevy?", disconnecting, onDismiss = { disconnecting = false }) {
+        disconnecting = false
+        onDisconnect()
+    }
+
     ListScreen {
         item { Header("Today's training") }
         items(TRAINING_DAYS.size) {
             val day = TRAINING_DAYS[it]
             WideButton(day.name) { onPick(day) }
+        }
+        item {
+            if (hevyUser != null) WideButton("Hevy: $hevyUser", tonal = true) { disconnecting = true }
+            else WideButton(if (connecting) "Check your phone" else "Connect Hevy", tonal = true, enabled = !connecting, onClick = onConnect)
+        }
+        if (hevyStatus != null) {
+            item { CenteredText(hevyStatus, MaterialTheme.typography.bodySmall) }
         }
         item {
             SwitchButton(
@@ -118,7 +136,7 @@ fun RecordScreen(
     val recording = startedAt != null
 
     BackHandler { if (recording || counting) confirming = true else onCancel() }
-    ConfirmDiscard(confirming, onDismiss = { confirming = false }, onDiscard = onCancel)
+    Confirm("Discard this set?", confirming, onDismiss = { confirming = false }, onConfirm = onCancel)
 
     LaunchedEffect(startedAt) {
         val start = startedAt ?: return@LaunchedEffect
@@ -229,7 +247,7 @@ fun SaveScreen(
     }
 
     BackHandler { confirming = true }
-    ConfirmDiscard(confirming, onDismiss = { confirming = false }, onDiscard = onDiscard)
+    Confirm("Discard this set?", confirming, onDismiss = { confirming = false }, onConfirm = onDiscard)
 
     val saveButton = @Composable {
         WideButton("Save set", enabled = !saving && (reps > 0 || exercise == NOT_LIFTING)) {
@@ -318,12 +336,12 @@ private fun WideButton(
 }
 
 @Composable
-private fun ConfirmDiscard(visible: Boolean, onDismiss: () -> Unit, onDiscard: () -> Unit) {
+private fun Confirm(title: String, visible: Boolean, onDismiss: () -> Unit, onConfirm: () -> Unit) {
     AlertDialog(
         visible = visible,
         onDismissRequest = onDismiss,
-        title = { Text("Discard this set?") },
-        confirmButton = { AlertDialogDefaults.ConfirmButton(onClick = onDiscard) },
+        title = { Text(title) },
+        confirmButton = { AlertDialogDefaults.ConfirmButton(onClick = onConfirm) },
         dismissButton = { AlertDialogDefaults.DismissButton(onClick = onDismiss) },
     )
 }
