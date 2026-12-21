@@ -23,9 +23,9 @@ The answer is the second longest run over the 8 templates: one odd template cann
 Every recording is taken to be a real set: one without reps still gets a count.
 Keep in sync with RepCounter.kt.
 
-    python template_count.py recordings [--plot] [-o plots_folder]
+    python template_count.py recordings [--plot]
 
-With --plot, every plot goes into one folder (default: recordings/match_plots).
+With --plot, each exercise folder gets a plot_<exercise>.png of all its sets.
 """
 import argparse
 from pathlib import Path
@@ -210,13 +210,20 @@ def chain(hits, period):
     return max(runs, key=len)
 
 
+def edge_cutoff(score, run):
+    """The match needed for reps added at the ends: lower when the run itself matches poorly."""
+    if not run:
+        return MATCH_MIN
+    return float(np.clip(1 - NOISE_SLACK * (1 - np.median(score[run])), EXTEND_MIN, MATCH_MIN))
+
+
 def extend(reps, score, energy, period):
     """Add reps at both ends of the run, as long as they keep its rhythm and size."""
     if not reps:
         return reps
     reps = list(reps)
     typical = np.median(energy[reps])
-    cutoff = np.clip(1 - NOISE_SLACK * (1 - np.median(score[reps])), EXTEND_MIN, MATCH_MIN)
+    cutoff = edge_cutoff(score, reps)
     near, far = EXTEND_GAP[0] * period, EXTEND_GAP[1] * period
     for step in (-1, 1):
         while True:
@@ -250,59 +257,95 @@ def count(data):
     results = []
     for template in phase_templates(x, weights, start, period):
         score, energy = match_curve(x, template, weights)
-        reps = chain(pick(score, energy, period), period)
-        reps = extend(reps, score, energy, period)
-        results.append((reps, score, template))
+        run = chain(pick(score, energy, period), period)
+        results.append((extend(run, score, energy, period), run, score, energy, template))
     results.sort(key=lambda r: len(r[0]), reverse=True)
-    reps, score, template = results[min(1, len(results) - 1)]
-    score = np.pad(score, (0, x.shape[1] - len(score)), constant_values=-1)
-    return {"reps": len(reps), "starts": reps, "period": period, "weights": weights,
-            "score": score, "template": template, "grid": grid, "x": x}
+    reps, run, score, energy, template = results[min(1, len(results) - 1)]
+    pad = x.shape[1] - len(score)
+    return {"reps": len(reps), "starts": reps, "period": period, "cutoff": edge_cutoff(score, run),
+            "score": np.pad(score, (0, pad), constant_values=-1), "energy": np.pad(energy, (0, pad)),
+            "length": template.shape[1], "grid": grid}
 
 
-def plot(path, meta, result, out):
+def plot(sets, out):
+    """One row per set: gyro, accel, and how well each moment matches a rep."""
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
+    from matplotlib.lines import Line2D
 
-    x, grid, L = result["x"], result["grid"], result["template"].shape[1]
-    names = ["gyro x", "gyro y", "gyro z", "accel x", "accel y", "accel z"]
-    colors = ["#2a78d6", "#eb6834", "#1baf7a"] * 2
-    fig, ax = plt.subplots(3, 1, figsize=(15, 9), sharex=True, gridspec_kw={"height_ratios": [3, 3, 2]})
-    for i in range(6):
-        row = 0 if i < 3 else 1
-        ax[row].plot(grid, x[i], lw=1, color=colors[i], label=f"{names[i]} (weight {result['weights'][i]:.2f})")
-    for s in result["starts"]:
-        for a in ax[:2]:
-            a.axvspan(grid[s], grid[min(s + L, len(grid) - 1)], color="#1baf7a", alpha=0.12, lw=0)
-    ax[0].set_ylabel("gyro (cleaned)"); ax[1].set_ylabel("accel (cleaned)")
-    ax[0].legend(loc="upper right", fontsize=8, ncol=3); ax[1].legend(loc="upper right", fontsize=8, ncol=3)
-    ax[2].plot(grid, result["score"], color="#444", lw=1)
-    ax[2].axhline(MATCH_MIN, color="#e34948", ls="--", lw=1)
-    ax[2].plot(grid[result["starts"]], result["score"][result["starts"]], "o", color="#e34948", ms=6)
-    ax[2].set_ylim(-0.6, 1.05); ax[2].set_ylabel("template match"); ax[2].set_xlabel("seconds")
-    for a in ax:
-        a.grid(alpha=0.25)
-    fig.suptitle(f"{path.name}   |   counted {result['reps']}   |   real {meta.get('actual_reps', '?')}"
-                 f"   |   period {result['period'] / FS:.2f}s", fontweight="bold")
+    colors = ("#2a78d6", "#eb6834", "#1baf7a")
+    fig, rows = plt.subplots(len(sets), 3, figsize=(19, 2.7 * len(sets) + 0.9), squeeze=False)
+    for row, (path, meta, data, result) in zip(rows, sets):
+        begin = min(d[0, 0] for d in data.values() if len(d))
+        end = max(d[-1, 0] for d in data.values() if len(d))
+        for ax, sensor, unit in zip(row, "ga", ("gyro rad/s", "accel m/s²")):
+            seconds = (data[sensor][:, 0] - begin) / 1e9
+            for k, axis, color in zip((1, 2, 3), "xyz", colors):
+                ax.plot(seconds, data[sensor][:, k], lw=0.8, color=color, label=axis)
+            ax.set_ylabel(unit)
+
+        real = int(meta["actual_reps"])
+        counted = result["reps"] if result else 0
+        if result:
+            grid, score, starts = result["grid"], result["score"], result["starts"]
+            for s in starts:
+                for ax in row:
+                    ax.axvspan(grid[s], grid[min(s + result["length"], len(grid) - 1)],
+                               color="#1baf7a", alpha=0.13, lw=0)
+            bars = [(MATCH_MIN, "#e34948", "--")]
+            if result["cutoff"] < MATCH_MIN:
+                bars.append((result["cutoff"], "#e39b48", ":"))
+            for level, color, style in bars:
+                row[2].axhline(level, color=color, ls=style, lw=1.2)
+                row[2].text(1.005, level, f"{level:.2f}", transform=row[2].get_yaxis_transform(),
+                            color=color, va="center", fontsize=9)
+            i = np.arange(1, len(score) - 1)
+            tops = i[(score[i - 1] < score[i]) & (score[i] >= score[i + 1]) & (score[i] >= MATCH_MIN)]
+            wrong_size = [t for t in tops
+                          if not SIZE_RANGE[0] <= result["energy"][t] <= SIZE_RANGE[1]
+                          and all(abs(t - s) > result["period"] // 2 for s in starts)]
+            row[2].plot(grid, score, lw=1, color="#444")
+            row[2].plot(grid[wrong_size], score[wrong_size], "x", ms=7, mew=2, color="#555")
+            row[2].plot(grid[starts], score[starts], "o", ms=6, color="#e34948")
+            row[2].set_ylim(-0.6, 1.05)
+
+        time = f"{path.name[6:8]} Dec {path.name[9:11]}:{path.name[11:13]}"
+        labels = meta.get("labels", "").replace(";", ", ") or "no label"
+        verdict = "✓" if counted == real else f"off by {counted - real:+d}"
+        row[0].set_title(f"{time}  {labels}  |  real reps: {real}", loc="left", fontweight="bold", fontsize=11)
+        row[2].set_title(f"counted {counted} (real {real})  {verdict}", loc="left", fontsize=11,
+                         color="#222" if counted == real else "#c0392b")
+        row[2].set_ylabel("match with a rep")
+        for ax in row:
+            ax.grid(alpha=0.25)
+            ax.set_xlim(0, (end - begin) / 1e9)
+            ax.spines[["top", "right"]].set_visible(False)
+
+    rows[0, 1].legend(ncol=3, loc="lower right", bbox_to_anchor=(1, 1), frameon=False)
+    keys = [Line2D([], [], color="#e34948", ls="--", label="bar for a rep"),
+            Line2D([], [], color="#e39b48", ls=":", lw=1.4, label="lower bar at the ends"),
+            Line2D([], [], color="#e34948", marker="o", ls="", label="counted rep"),
+            Line2D([], [], color="#555", marker="x", mew=2, ls="", label="matches, wrong size")]
+    rows[0, 2].legend(handles=keys, ncol=4, loc="lower right", bbox_to_anchor=(1, 1.13), frameon=False,
+                      fontsize=9, handletextpad=0.3, columnspacing=0.9)
+    for ax in rows[-1]:
+        ax.set_xlabel("seconds")
+    fig.suptitle(sets[0][1]["exercise_name"], fontsize=16, fontweight="bold")
     fig.tight_layout()
-    fig.savefig(out, dpi=80)
+    fig.savefig(out, dpi=75)
     plt.close(fig)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("folder", type=Path, nargs="?", default="recordings")
-    parser.add_argument("--plot", action="store_true", help="save a plot per recording")
-    parser.add_argument("-o", "--out", type=Path, default=None,
-                        help="folder for the plots (default: <folder>/match_plots)")
+    parser.add_argument("--plot", action="store_true", help="save a plot in each exercise folder")
     args = parser.parse_args()
-    out_dir = args.out or args.folder / "match_plots"
-    if args.plot:
-        out_dir.mkdir(parents=True, exist_ok=True)
+    sets = {}
     exact = within = total = error = 0
     print(f"{'file':48} {'real':>4} {'count':>5}")
-    for path in sorted(p for p in args.folder.rglob("*.csv") if out_dir.resolve() not in p.resolve().parents):
+    for path in sorted(args.folder.rglob("*.csv")):
         meta, data = load(path)
         if not any(len(d) for d in data.values()):
             continue                                               # not a recording
@@ -315,12 +358,12 @@ def main():
             exact += n == int(real)
             within += abs(n - int(real)) <= 1
             error += abs(n - int(real))
-        if args.plot and result:
-            plot(path, meta, result, out_dir / f"{path.parent.name}_{path.stem}.png")
+        sets.setdefault(path.parent, []).append((path, meta, data, result))
     if total:
         print(f"\nexact {exact}/{total}   within 1: {within}/{total}   mean error {error / total:.2f}")
     if args.plot:
-        print(f"plots written to {out_dir}")
+        for folder, items in sets.items():
+            plot(items, folder / f"plot_{folder.name}.png")
 
 
 if __name__ == "__main__":
