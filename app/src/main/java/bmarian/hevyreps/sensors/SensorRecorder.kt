@@ -47,8 +47,11 @@ class SensorRecorder(context: Context) : SensorEventListener {
         manager.unregisterListener(this)
         thread?.quitSafely()
         thread = null
-        return synchronized(this) { Recording(accel.toList(), gyro.toList()) }
+        return snapshot()
     }
+
+    @Synchronized
+    fun snapshot() = Recording(accel.toList(), gyro.toList())
 
     @Synchronized
     override fun onSensorChanged(event: SensorEvent) {

@@ -14,6 +14,7 @@ class TrainingDay(val id: String, val name: String, vararg exercises: String) {
 }
 
 val TRAINING_DAYS = listOf(
+    TrainingDay("custom", "Custom"),
     TrainingDay(
         "bench", "1 · Bench",
         "Chest press machine",

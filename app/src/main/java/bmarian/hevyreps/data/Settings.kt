@@ -13,6 +13,11 @@ class Settings(context: Context) {
         get() = read("sticky_labels").toSet()
         set(value) = write("sticky_labels", value - DEFAULT_LABELS.toSet())
 
+    // Hides the watch's count, so it can't sway the real one we type in.
+    var testMode: Boolean
+        get() = prefs.getBoolean("test_mode", true)
+        set(value) = prefs.edit { putBoolean("test_mode", value) }
+
     fun addLabel(label: String) = write("labels", read("labels") + label)
 
     fun exercises(day: TrainingDay) =

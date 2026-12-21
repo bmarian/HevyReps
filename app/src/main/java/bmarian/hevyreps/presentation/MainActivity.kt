@@ -65,6 +65,7 @@ private sealed interface Screen {
 @Composable
 private fun HevyRepsApp(recorder: SensorRecorder, storage: SetStorage, settings: Settings) {
     var screen by remember { mutableStateOf<Screen>(Screen.Days) }
+    var testMode by remember { mutableStateOf(settings.testMode) }
     val scope = rememberCoroutineScope()
 
     AppScaffold {
@@ -72,6 +73,11 @@ private fun HevyRepsApp(recorder: SensorRecorder, storage: SetStorage, settings:
             Screen.Days -> DaysScreen(
                 savedCount = remember { storage.savedCount() },
                 hasGyro = recorder.hasGyro,
+                testMode = testMode,
+                onTestModeChange = {
+                    testMode = it
+                    settings.testMode = it
+                },
                 onPick = { screen = Screen.Exercises(it) },
             )
 
@@ -93,6 +99,7 @@ private fun HevyRepsApp(recorder: SensorRecorder, storage: SetStorage, settings:
                 exercise = s.exercise,
                 stickyLabels = remember { settings.stickyLabels },
                 recorder = recorder,
+                live = !testMode,
                 onCancel = {
                     recorder.stop()
                     screen = Screen.Exercises(s.day)
@@ -107,7 +114,7 @@ private fun HevyRepsApp(recorder: SensorRecorder, storage: SetStorage, settings:
                 SaveScreen(
                     exercise = s.exercise,
                     durationSec = s.recording.durationSec.toInt(),
-                    estimatedReps = s.estimate.reps,
+                    estimatedReps = s.estimate.reps.takeUnless { testMode },
                     labels = labels,
                     stickyLabels = remember { settings.stickyLabels },
                     onSelect = { settings.stickyLabels = it },
@@ -118,7 +125,7 @@ private fun HevyRepsApp(recorder: SensorRecorder, storage: SetStorage, settings:
                     onSave = { reps, selected ->
                         scope.launch {
                             withContext(Dispatchers.IO) {
-                                storage.save(s.exercise, selected, reps, s.estimate, s.recording, s.startedAt)
+                                storage.save(s.exercise, selected, reps, s.estimate, s.recording, s.startedAt, !testMode)
                             }
                             screen = Screen.Record(s.day, s.exercise)
                         }

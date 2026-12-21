@@ -26,6 +26,7 @@ class SetStorage(context: Context) {
         estimate: RepCounter.Result,
         recording: Recording,
         startedAt: Instant,
+        countShown: Boolean,
     ) {
         val folder = File(dir, exercise.id).apply { mkdirs() }
         val stamp = FILE_TIME.format(startedAt.atZone(ZoneId.systemDefault()))
@@ -37,6 +38,7 @@ class SetStorage(context: Context) {
             out.appendLine("# estimated_reps=${estimate.reps}")
             out.appendLine("# estimate_source=${estimate.source}")
             out.appendLine("# estimate_period_sec=${"%.2f".format(Locale.US, estimate.periodSec)}")
+            out.appendLine("# count_shown=$countShown")
             out.appendLine("# started_at=${startedAt.truncatedTo(ChronoUnit.SECONDS)}")
             out.appendLine("# device=${Build.MANUFACTURER} ${Build.MODEL}")
             out.appendLine("# accel_hz=${"%.1f".format(Locale.US, recording.accel.rateHz)}")

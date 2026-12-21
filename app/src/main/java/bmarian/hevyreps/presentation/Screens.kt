@@ -1,5 +1,7 @@
 package bmarian.hevyreps.presentation
 
+import android.os.VibrationEffect
+import android.os.Vibrator
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
@@ -14,6 +16,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
@@ -29,6 +32,7 @@ import androidx.wear.compose.material3.EdgeButton
 import androidx.wear.compose.material3.ListHeader
 import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.ScreenScaffold
+import androidx.wear.compose.material3.SwitchButton
 import androidx.wear.compose.material3.Text
 import androidx.wear.compose.material3.TextButton
 import bmarian.hevyreps.data.Exercise
@@ -46,12 +50,26 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Composable
-fun DaysScreen(savedCount: Int, hasGyro: Boolean, onPick: (TrainingDay) -> Unit) {
+fun DaysScreen(
+    savedCount: Int,
+    hasGyro: Boolean,
+    testMode: Boolean,
+    onTestModeChange: (Boolean) -> Unit,
+    onPick: (TrainingDay) -> Unit,
+) {
     ListScreen {
         item { Header("Today's training") }
         items(TRAINING_DAYS.size) {
             val day = TRAINING_DAYS[it]
             WideButton(day.name) { onPick(day) }
+        }
+        item {
+            SwitchButton(
+                checked = testMode,
+                onCheckedChange = onTestModeChange,
+                modifier = Modifier.fillMaxWidth(),
+                secondaryLabel = { Text(if (testMode) "Counts hidden" else "Live count") },
+            ) { Text("Test mode") }
         }
         item { CenteredText("$savedCount sets saved", MaterialTheme.typography.bodySmall) }
         if (!hasGyro) {
@@ -87,12 +105,14 @@ fun RecordScreen(
     exercise: Exercise,
     stickyLabels: Set<String>,
     recorder: SensorRecorder,
+    live: Boolean,
     onCancel: () -> Unit,
     onFinish: (Recording, RepCounter.Result, Instant) -> Unit,
 ) {
     var startedAt by remember { mutableStateOf<Instant?>(null) }
     var elapsedSec by remember { mutableIntStateOf(0) }
     var counting by remember { mutableStateOf(false) }
+    var liveReps by remember { mutableIntStateOf(0) }
     var confirming by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val recording = startedAt != null
@@ -108,8 +128,23 @@ fun RecordScreen(
         }
     }
 
+    val vibrator = LocalContext.current.getSystemService(Vibrator::class.java)
+    LaunchedEffect(startedAt, live) {
+        if (startedAt == null || !live) return@LaunchedEffect
+        while (true) {
+            delay(1000)
+            val reps = withContext(Dispatchers.Default) { RepCounter.count(recorder.snapshot()).reps }
+            // Recounting can drop a rep it already showed; the final count fixes it after Stop.
+            if (reps > liveReps) {
+                liveReps = reps
+                vibrator?.vibrate(VibrationEffect.createOneShot(80, VibrationEffect.DEFAULT_AMPLITUDE))
+            }
+        }
+    }
+
     fun start() {
         elapsedSec = 0
+        liveReps = 0
         recorder.start()
         startedAt = Instant.now()
     }
@@ -145,7 +180,12 @@ fun RecordScreen(
     ) { padding ->
         TransformingLazyColumn(contentPadding = padding, state = listState) {
             item { Header(exercise.name) }
-            if (recording) {
+            if (recording && live) {
+                item {
+                    CenteredText(if (liveReps > 0) "$liveReps" else "…", MaterialTheme.typography.displayLarge)
+                }
+                item { CenteredText("${elapsedSec}s", MaterialTheme.typography.bodyMedium) }
+            } else if (recording) {
                 item { CenteredText("${elapsedSec}s", MaterialTheme.typography.displayLarge) }
             } else if (counting) {
                 item { CenteredText("Counting reps…", MaterialTheme.typography.bodyMedium) }
@@ -161,7 +201,7 @@ fun RecordScreen(
 fun SaveScreen(
     exercise: Exercise,
     durationSec: Int,
-    estimatedReps: Int,
+    estimatedReps: Int?,
     labels: List<String>,
     stickyLabels: Set<String>,
     onSelect: (Set<String>) -> Unit,
@@ -169,7 +209,7 @@ fun SaveScreen(
     onSave: (Int, List<String>) -> Unit,
     onDiscard: () -> Unit,
 ) {
-    var reps by remember { mutableIntStateOf(0) }
+    var reps by remember { mutableIntStateOf(estimatedReps ?: 0) }
     var selected by remember { mutableStateOf(stickyLabels) }
     var saving by remember { mutableStateOf(false) }
     var confirming by remember { mutableStateOf(false) }
@@ -204,7 +244,9 @@ fun SaveScreen(
     ) {
         item { Header("How many reps?") }
         item { CenteredText("${exercise.name}, ${durationSec}s", MaterialTheme.typography.bodySmall) }
-        item { CenteredText("Counted $estimatedReps", MaterialTheme.typography.bodySmall) }
+        if (estimatedReps != null) {
+            item { CenteredText("Watch counted $estimatedReps", MaterialTheme.typography.bodySmall) }
+        }
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
