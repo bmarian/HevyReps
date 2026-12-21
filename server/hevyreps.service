@@ -1,0 +1,14 @@
+[Unit]
+Description=HevyReps token server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/root/.nvm/versions/node/v26.13.1/bin/node /opt/HevyReps/server/index.mjs
+EnvironmentFile=/etc/hevyreps.env
+DynamicUser=yes
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
