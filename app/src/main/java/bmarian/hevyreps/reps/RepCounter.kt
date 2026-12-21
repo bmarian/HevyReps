@@ -10,7 +10,7 @@ import kotlin.math.sqrt
 
 // Counts the reps of a finished set: learns what one rep looks like from the most periodic
 // stretch, then finds every place in the recording that looks like it.
-// Keep in sync with analysis/template_count.py, which explains each step.
+// Keep in sync with analysis/analyze.py, which explains each step.
 object RepCounter {
     private const val FS = 50
     private const val SMOOTH = FS / 4
