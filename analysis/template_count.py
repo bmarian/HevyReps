@@ -11,7 +11,8 @@
                anywhere in it and a template cut elsewhere misses the first or last rep.
   4. match     slide each template over the whole recording (normalized cross-correlation
                summed over the axes). Every strong, well-separated match of a similar size
-               is a candidate rep.
+               is a candidate rep. The template may hang up to 40% off either end of the
+               recording, so a set stopped right at its last rep still counts it.
   5. chain     keep the longest run of matches without a long gap, so lone matches in setup
                and racking do not count.
   6. extend    grow that run from both ends with a cutoff that follows the noise: when even
@@ -50,6 +51,7 @@ EXTEND_MIN = 0.5             # but never below this
 EXTEND_GAP = (0.7, 1.3)      # periods from the last rep to one added at the ends
 EXTEND_SIZE = (0.5, 2.0)     # its size relative to the reps in the run
 PHASES = 8                   # starting points in the cycle to cut a template at
+EDGE = 0.4                   # how much of a rep may be cut off by the start or end of the recording
 
 
 def load(path):
@@ -137,16 +139,26 @@ def axis_weights(x, start, period):
     return np.clip(autocorr(part, period, period + 1)[:, 0], 0, None) ** 2
 
 
-def match_curve(x, template, weights):
-    """Normalized cross-correlation of the template at every position, summed over axes."""
-    L = template.shape[1]
-    t = template - template.mean(axis=1, keepdims=True)
-    windows = sliding_window_view(x, L, axis=1)                    # axes x positions x L
-    windows = windows - windows.mean(axis=2, keepdims=True)
-    num = np.einsum("a,apl,al->p", weights, windows, t)
-    den = np.sqrt(np.einsum("a,apl->p", weights, windows ** 2) * np.einsum("a,al->", weights, t ** 2))
-    energy = np.sqrt(np.einsum("a,apl->p", weights, windows ** 2) / np.einsum("a,al->", weights, t ** 2))
-    return num / (den + 1e-12), energy
+def match_curve(x, template, weights, edge=0):
+    """Normalized cross-correlation of the template at every position, summed over axes.
+
+    With edge > 0 the template also slides that far past both ends of the recording and is
+    compared on the part that overlaps, so a set cut right at its first or last rep keeps it.
+    """
+    padded = np.pad(x, ((0, 0), (edge, edge)), constant_values=np.nan)
+    windows = sliding_window_view(padded, template.shape[1], axis=1)    # axes x positions x L
+    inside = ~np.isnan(windows[0])
+
+    def centered(a):
+        a = np.where(inside, a, 0.0)
+        return (a - a.sum(axis=2, keepdims=True) / inside.sum(axis=1)[:, None]) * inside
+
+    w = centered(windows)
+    t = centered(np.broadcast_to(template[:, None, :], windows.shape))
+    window_energy = np.einsum("a,apl->p", weights, w ** 2)
+    template_energy = np.einsum("a,apl->p", weights, t ** 2)
+    score = np.einsum("a,apl,apl->p", weights, w, t) / (np.sqrt(window_energy * template_energy) + 1e-12)
+    return score, np.sqrt(window_energy / (template_energy + 1e-12))
 
 
 def pick(score, energy, period, threshold=MATCH_MIN):
@@ -254,16 +266,21 @@ def count(data):
     weights = axis_weights(x, start, period)
     if not weights.any():
         return None
+    edge = int(EDGE * period)
     results = []
     for template in phase_templates(x, weights, start, period):
-        score, energy = match_curve(x, template, weights)
+        score, energy = match_curve(x, template, weights, edge)
         run = chain(pick(score, energy, period), period)
         results.append((extend(run, score, energy, period), run, score, energy, template))
     results.sort(key=lambda r: len(r[0]), reverse=True)
     reps, run, score, energy, template = results[min(1, len(results) - 1)]
-    pad = x.shape[1] - len(score)
-    return {"reps": len(reps), "starts": reps, "period": period, "cutoff": edge_cutoff(score, run),
-            "score": np.pad(score, (0, pad), constant_values=-1), "energy": np.pad(energy, (0, pad)),
+
+    def on_grid(a, fill):                       # positions are shifted by edge: put them back on the grid
+        a = a[edge:edge + x.shape[1]]
+        return np.pad(a, (0, x.shape[1] - len(a)), constant_values=fill)
+
+    return {"reps": len(reps), "starts": [max(0, r - edge) for r in reps], "period": period,
+            "cutoff": edge_cutoff(score, run), "score": on_grid(score, -1), "energy": on_grid(energy, 0),
             "length": template.shape[1], "grid": grid}
 
 

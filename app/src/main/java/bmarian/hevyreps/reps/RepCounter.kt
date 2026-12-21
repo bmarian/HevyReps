@@ -30,6 +30,7 @@ object RepCounter {
     private val EXTEND_GAP = 0.7..1.3
     private val EXTEND_SIZE = 0.5..2.0
     private const val PHASES = 8
+    private const val EDGE = 0.4
 
     data class Result(val reps: Int, val periodSec: Double, val source: String) {
         companion object {
@@ -51,8 +52,10 @@ object RepCounter {
         val weights = axisWeights(axes, stretch)
         if (weights.all { it == 0.0 }) return Result.NONE
 
+        // A rep cut off by the start or end of the recording still counts if most of it is there.
+        val edge = (EDGE * period).toInt()
         val counts = phaseTemplates(axes, weights, stretch).map { template ->
-            val match = match(axes, template, weights)
+            val match = match(axes, template, weights, edge)
             extend(chain(pick(match, period), period), match, period).size
         }.sortedDescending()
         // The second highest, so that one odd template cannot raise the count
@@ -133,35 +136,50 @@ object RepCounter {
     }
 
     // Normalized cross-correlation of the template at every position, summed over the axes
-    private fun match(axes: List<DoubleArray>, template: List<DoubleArray>, weights: DoubleArray): Match {
+    // With edge > 0 the template also slides that far past both ends, compared on the part that overlaps.
+    private fun match(
+        axes: List<DoubleArray>,
+        template: List<DoubleArray>,
+        weights: DoubleArray,
+        edge: Int = 0,
+    ): Match {
         val length = template[0].size
-        val n = axes[0].size - length + 1
-        val dot = DoubleArray(n)
-        val energy = DoubleArray(n)
-        var templateEnergy = 0.0
+        val positions = axes[0].size - length + 1 + 2 * edge
+        val dot = DoubleArray(positions)
+        val energy = DoubleArray(positions)
+        val templateEnergy = DoubleArray(positions)
         for (k in axes.indices) {
             val weight = weights[k]
             if (weight == 0.0) continue
             val x = axes[k]
-            val t = centered(template[k])
-            templateEnergy += weight * t.sumOf { it * it }
-            for (p in 0 until n) {
-                var sum = 0.0
-                var squares = 0.0
+            val t = template[k]
+            for (p in 0 until positions) {
+                val start = p - edge
+                val from = max(0, -start)
+                val to = min(length, x.size - start)
+                var sumX = 0.0
+                var sumT = 0.0
+                var squaresX = 0.0
+                var squaresT = 0.0
                 var product = 0.0
-                for (i in 0 until length) {
-                    val v = x[p + i]
-                    sum += v
-                    squares += v * v
-                    product += v * t[i]
+                for (i in from until to) {
+                    val v = x[start + i]
+                    val u = t[i]
+                    sumX += v
+                    sumT += u
+                    squaresX += v * v
+                    squaresT += u * u
+                    product += v * u
                 }
-                dot[p] += weight * product
-                energy[p] += weight * max(0.0, squares - sum * sum / length)
+                val m = (to - from).toDouble()
+                dot[p] += weight * (product - sumX * sumT / m)
+                energy[p] += weight * max(0.0, squaresX - sumX * sumX / m)
+                templateEnergy[p] += weight * max(0.0, squaresT - sumT * sumT / m)
             }
         }
         return Match(
-            score = DoubleArray(n) { dot[it] / (sqrt(energy[it] * templateEnergy) + 1e-12) },
-            size = DoubleArray(n) { sqrt(energy[it] / templateEnergy) },
+            score = DoubleArray(positions) { dot[it] / (sqrt(energy[it] * templateEnergy[it]) + 1e-12) },
+            size = DoubleArray(positions) { sqrt(energy[it] / (templateEnergy[it] + 1e-12)) },
         )
     }
 
