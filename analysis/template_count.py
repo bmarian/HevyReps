@@ -13,8 +13,12 @@
                summed over the axes). Every strong, well-separated match of a similar size
                is a candidate rep.
   5. chain     keep the longest run of matches without a long gap, so lone matches in setup
-               and racking do not count. The answer is the second longest run over the 8
-               templates: one odd template cannot raise it.
+               and racking do not count.
+  6. extend    grow that run from both ends with a cutoff that follows the noise: when even
+               the good reps match poorly (abductor, the wrist barely moves), weaker ones
+               are accepted too, if they keep the rhythm and size.
+
+The answer is the second longest run over the 8 templates: one odd template cannot raise it.
 
 Every recording is taken to be a real set: one without reps still gets a count.
 
@@ -40,6 +44,10 @@ SIZE_RANGE = (0.45, 2.5)     # its size relative to the template
 MIN_GAP = 0.6                # matches closer than this many periods are the same rep
 MAX_GAP = 2.2                # matches further apart than this many periods are not one set
 DRIFT_PERIODS = 1.0          # drift window once the period is known
+NOISE_SLACK = 6.0            # how fast the cutoff drops as the run's own matches get worse
+EXTEND_MIN = 0.5             # but never below this
+EXTEND_GAP = (0.7, 1.3)      # periods from the last rep to one added at the ends
+EXTEND_SIZE = (0.5, 2.0)     # its size relative to the reps in the run
 PHASES = 8                   # starting points in the cycle to cut a template at
 
 
@@ -201,6 +209,31 @@ def chain(hits, period):
     return max(runs, key=len)
 
 
+def extend(reps, score, energy, period):
+    """Add reps at both ends of the run, as long as they keep its rhythm and size."""
+    if not reps:
+        return reps
+    reps = list(reps)
+    typical = np.median(energy[reps])
+    cutoff = np.clip(1 - NOISE_SLACK * (1 - np.median(score[reps])), EXTEND_MIN, MATCH_MIN)
+    near, far = EXTEND_GAP[0] * period, EXTEND_GAP[1] * period
+    for step in (-1, 1):
+        while True:
+            last = reps[0] if step < 0 else reps[-1]
+            lo, hi = sorted((last + step * near, last + step * far))
+            lo, hi = max(0, int(lo)), max(0, int(hi))
+            part = score[lo:hi]
+            if len(part) < 3:
+                break
+            i = int(np.argmax(part))
+            size = energy[lo + i] / typical
+            if (i in (0, len(part) - 1) or part[i] < cutoff            # not a peak, or too weak
+                    or not EXTEND_SIZE[0] <= size <= EXTEND_SIZE[1]):
+                break
+            reps.insert(0 if step < 0 else len(reps), lo + i)
+    return reps
+
+
 def count(data):
     grid, smoothed = clean(data)
     if smoothed is None:
@@ -217,6 +250,7 @@ def count(data):
     for template in phase_templates(x, weights, start, period):
         score, energy = match_curve(x, template, weights)
         reps = chain(pick(score, energy, period), period)
+        reps = extend(reps, score, energy, period)
         results.append((reps, score, template))
     results.sort(key=lambda r: len(r[0]), reverse=True)
     reps, score, template = results[min(1, len(results) - 1)]
