@@ -107,6 +107,7 @@ private fun HevyRepsApp(recorder: SensorRecorder, storage: SetStorage, settings:
                 SaveScreen(
                     exercise = s.exercise,
                     durationSec = s.recording.durationSec.toInt(),
+                    estimatedReps = s.estimate.reps,
                     labels = labels,
                     stickyLabels = remember { settings.stickyLabels },
                     onSelect = { settings.stickyLabels = it },

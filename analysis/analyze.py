@@ -1,4 +1,4 @@
-"""Scores the rep counter on recorded sets. Keep in sync with RepCounter.kt."""
+"""Scores the older peak counter on recorded sets. The app now uses template_count.py."""
 import argparse
 from collections import Counter, defaultdict
 from pathlib import Path

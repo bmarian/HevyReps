@@ -21,6 +21,7 @@
 The answer is the second longest run over the 8 templates: one odd template cannot raise it.
 
 Every recording is taken to be a real set: one without reps still gets a count.
+Keep in sync with RepCounter.kt.
 
     python template_count.py recordings [--plot] [-o plots_folder]
 

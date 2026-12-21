@@ -92,12 +92,12 @@ fun RecordScreen(
 ) {
     var startedAt by remember { mutableStateOf<Instant?>(null) }
     var elapsedSec by remember { mutableIntStateOf(0) }
-    var estimate by remember { mutableStateOf(RepCounter.Result.NONE) }
+    var counting by remember { mutableStateOf(false) }
     var confirming by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val recording = startedAt != null
 
-    BackHandler { if (recording) confirming = true else onCancel() }
+    BackHandler { if (recording || counting) confirming = true else onCancel() }
     ConfirmDiscard(confirming, onDismiss = { confirming = false }, onDiscard = onCancel)
 
     LaunchedEffect(startedAt) {
@@ -105,19 +105,18 @@ fun RecordScreen(
         while (true) {
             delay(1000)
             elapsedSec = Duration.between(start, Instant.now()).seconds.toInt()
-            estimate = withContext(Dispatchers.Default) { RepCounter.count(recorder.snapshot()) }
         }
     }
 
     fun start() {
         elapsedSec = 0
-        estimate = RepCounter.Result.NONE
         recorder.start()
         startedAt = Instant.now()
     }
 
     fun stop(start: Instant) {
         startedAt = null
+        counting = true
         val result = recorder.stop()
         scope.launch {
             onFinish(result, withContext(Dispatchers.Default) { RepCounter.count(result) }, start)
@@ -130,6 +129,7 @@ fun RecordScreen(
         edgeButton = {
             EdgeButton(
                 onClick = { startedAt?.let { stop(it) } ?: start() },
+                enabled = !counting,
                 colors = if (recording) {
                     ButtonDefaults.buttonColors(
                         containerColor = MaterialTheme.colorScheme.error,
@@ -146,11 +146,9 @@ fun RecordScreen(
         TransformingLazyColumn(contentPadding = padding, state = listState) {
             item { Header(exercise.name) }
             if (recording) {
-                item { CenteredText("${elapsedSec}s", MaterialTheme.typography.bodyMedium) }
-                item { CenteredText("${estimate.reps}", MaterialTheme.typography.displayLarge) }
-                item {
-                    CenteredText("estimated reps (${estimate.source})", MaterialTheme.typography.bodySmall)
-                }
+                item { CenteredText("${elapsedSec}s", MaterialTheme.typography.displayLarge) }
+            } else if (counting) {
+                item { CenteredText("Counting reps…", MaterialTheme.typography.bodyMedium) }
             } else {
                 val lines = stickyLabels + "Tap Start, then lift"
                 item { CenteredText(lines.joinToString("\n"), MaterialTheme.typography.bodyMedium) }
@@ -163,6 +161,7 @@ fun RecordScreen(
 fun SaveScreen(
     exercise: Exercise,
     durationSec: Int,
+    estimatedReps: Int,
     labels: List<String>,
     stickyLabels: Set<String>,
     onSelect: (Set<String>) -> Unit,
@@ -205,6 +204,7 @@ fun SaveScreen(
     ) {
         item { Header("How many reps?") }
         item { CenteredText("${exercise.name}, ${durationSec}s", MaterialTheme.typography.bodySmall) }
+        item { CenteredText("Counted $estimatedReps", MaterialTheme.typography.bodySmall) }
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),

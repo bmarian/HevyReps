@@ -2,74 +2,83 @@ package bmarian.hevyreps.reps
 
 import bmarian.hevyreps.sensors.Recording
 import bmarian.hevyreps.sensors.Sample
-import bmarian.hevyreps.sensors.durationSec
 import kotlin.math.abs
+import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.min
-import kotlin.math.pow
 import kotlin.math.sqrt
 
-// Keep in sync with analysis/analyze.py
+// Counts the reps of a finished set: learns what one rep looks like from the most periodic
+// stretch, then finds every place in the recording that looks like it.
+// Keep in sync with analysis/template_count.py, which explains each step.
 object RepCounter {
     private const val FS = 50
-    private const val SEARCH_HZ = 10
-    private const val SMOOTH_SEC = 0.25
-    private const val MIN_PERIOD_SEC = 0.7
-    private const val MAX_PERIOD_SEC = 8.0
+    private const val SMOOTH = FS / 4
+    private const val DRIFT = 5 * FS
+    private const val WINDOW = 7 * FS
+    private const val HOP = FS / 4
+    private const val MIN_PERIOD = FS * 4 / 5
+    private const val MAX_PERIOD = 4 * FS
+    private const val MIN_LENGTH = 4 * FS
     private const val FIRST_PEAK_FRACTION = 0.8
-    private const val MIN_SEGMENT_SEC = 4
-    private const val LENGTH_POWER = 0.3
-    private const val PEAK_DIST_FRACTION = 0.6
-    private const val PEAK_THRESHOLD_SD = 0.3
-    private const val MIN_PEAK_FRACTION = 0.5
-    private const val MAX_PEAK_FRACTION = 2.0
-    private const val MAX_GAP_PERIODS = 1.6
+    private const val MATCH_MIN = 0.8
+    private val SIZE_RANGE = 0.45..2.5
+    private const val MIN_GAP = 0.6
+    private const val MAX_GAP = 2.2
+    private const val NOISE_SLACK = 6.0
+    private const val EXTEND_MIN = 0.5
+    private val EXTEND_GAP = 0.7..1.3
+    private val EXTEND_SIZE = 0.5..2.0
+    private const val PHASES = 8
 
-    data class Result(val reps: Int, val periodSec: Double, val source: String, val quality: Double) {
+    data class Result(val reps: Int, val periodSec: Double, val source: String) {
         companion object {
-            val NONE = Result(0, 0.0, "none", 0.0)
+            val NONE = Result(0, 0.0, "none")
         }
     }
 
-    private class Period(val sec: Double, val strength: Double)
+    private class Stretch(val start: Int, val period: Int)
 
-    fun count(recording: Recording): Result =
-        listOfNotNull(analyze(recording.gyro, "gyro"), analyze(recording.accel, "accel"))
-            .maxByOrNull { it.quality } ?: Result.NONE
+    // How well the template fits at each position, and the size of the movement relative to it
+    private class Match(val score: DoubleArray, val size: DoubleArray)
 
-    private fun analyze(samples: List<Sample>, source: String): Result? {
-        if (samples.size < 10 || samples.durationSec < MIN_SEGMENT_SEC) return null
-        val window = (SMOOTH_SEC * FS).toInt()
-        val axes = resample(samples).map { smooth(smooth(centered(it), window), window) }
+    fun count(recording: Recording): Result {
+        val smoothed = clean(recording) ?: return Result.NONE
+        val stretch = periodicStretch(removeDrift(smoothed, DRIFT)) ?: return Result.NONE
+        val period = stretch.period
+        // A window of one period keeps setup movement from leaking into the first and last reps.
+        val axes = removeDrift(smoothed, period)
+        val weights = axisWeights(axes, stretch)
+        if (weights.all { it == 0.0 }) return Result.NONE
 
-        val lifting = findLifting(axes) ?: return null
-        val axis = mainAxis(axes, lifting) ?: return null
-        val projected = project(axes, axis, axes[0].indices)
-        val part = projected.sliceArray(lifting)
-        val mean = part.average()
-        val sd = sd(part)
-        if (sd < 1e-9) return null
-        val signal = DoubleArray(projected.size) { (projected[it] - mean) / sd }
-        val period = findPeriod(signal.sliceArray(lifting), FS)
-        if (period.sec <= 0) return null
-
-        // Reps can point up or down, so keep the side with the more even peaks.
-        val flipped = DoubleArray(signal.size) { -signal[it] }
-        val (heights, peaks) = listOf(signal, flipped).mapNotNull { s ->
-            val peaks = countPeaks(s, lifting, period.sec * FS)
-            if (peaks.isEmpty()) null else s.sliceArray(peaks) to peaks
-        }.maxByOrNull { (heights, _) -> heights.average() / (sd(heights) + 0.3) } ?: return null
-
-        val quality = period.strength * regularity(heights, peaks, period.sec * FS)
-        return Result(peaks.size, period.sec, source, quality)
+        val counts = phaseTemplates(axes, weights, stretch).map { template ->
+            val match = match(axes, template, weights)
+            extend(chain(pick(match, period), period), match, period).size
+        }.sortedDescending()
+        // The second highest, so that one odd template cannot raise the count
+        return Result(counts[min(1, counts.lastIndex)], period.toDouble() / FS, "template")
     }
 
-    private fun resample(samples: List<Sample>): List<DoubleArray> {
-        val n = (samples.durationSec * FS).toInt() + 1
+    // Both sensors on one 50 Hz grid and smoothed: gyro xyz, then accel xyz
+    private fun clean(recording: Recording): List<DoubleArray>? {
+        val sensors = listOf(recording.gyro, recording.accel)
+        val present = sensors.filter { it.size >= 10 }
+        if (present.isEmpty()) return null
+        val from = present.minOf { it.first().t }
+        val to = present.minOf { it.last().t }
+        val n = ceil((to - from) / 1e9 * FS).toInt()
+        if (n < MIN_LENGTH) return null
+        return sensors.flatMap { samples ->
+            if (samples.size < 10) List(3) { DoubleArray(n) }
+            else resample(samples, from, n).map { smooth(smooth(centered(it), SMOOTH), SMOOTH) }
+        }
+    }
+
+    private fun resample(samples: List<Sample>, from: Long, n: Int): List<DoubleArray> {
         val axes = List(3) { DoubleArray(n) }
         var j = 0
         for (i in 0 until n) {
-            val t = samples[0].t + (i * 1e9 / FS).toLong()
+            val t = from + i * 1_000_000_000L / FS
             while (j < samples.size - 2 && samples[j + 1].t < t) j++
             val a = samples[j]
             val b = samples[j + 1]
@@ -81,111 +90,185 @@ object RepCounter {
         return axes
     }
 
-    // Setup and racking often move the wrist more than the reps do,
-    // so find the stretch that repeats best and work from there.
-    private fun findLifting(axes: List<DoubleArray>): IntRange? {
-        val total = axes[0].size
-        val step = FS / SEARCH_HZ
-        val n = (total + step - 1) / step
-        val thin = axes.map { axis -> DoubleArray(n) { axis[it * step] } }
-        val stride = SEARCH_HZ * (n / (60 * SEARCH_HZ) + 1)
-        val minLength = MIN_SEGMENT_SEC * SEARCH_HZ
+    private fun removeDrift(axes: List<DoubleArray>, window: Int) = axes.map { axis ->
+        val drift = smooth(axis, window)
+        DoubleArray(axis.size) { axis[it] - drift[it] }
+    }
+
+    // The window that repeats best, and the rep period in it
+    private fun periodicStretch(axes: List<DoubleArray>): Stretch? {
+        val lags = MIN_PERIOD until min(MAX_PERIOD, WINDOW / 2)
         var best = 0.0
-        var found: IntRange? = null
-        for (start in 0..n - minLength step stride) {
-            for (stop in start + minLength until n + stride step stride) {
-                val end = min(stop, n)
-                val axis = mainAxis(thin, start until end) ?: continue
-                val s = centered(project(thin, axis, start until end))
-                val seconds = s.size.toDouble() / SEARCH_HZ
-                val score = findPeriod(s, SEARCH_HZ).strength * seconds.pow(LENGTH_POWER)
-                if (score > best) {
-                    best = score
-                    found = start * step until min(end * step, total)
-                }
+        var found: Stretch? = null
+        for (start in 0..axes[0].size - WINDOW step HOP) {
+            val r = DoubleArray(lags.count())
+            for (axis in axes) {
+                val part = centered(axis.copyOfRange(start, start + WINDOW))
+                val power = autocorrelation(part, 0) + 1e-12
+                for (i in r.indices) r[i] += autocorrelation(part, lags.first + i) / power
+            }
+            val peaks = (1 until r.lastIndex).filter { r[it - 1] < r[it] && r[it] >= r[it + 1] }
+            val top = peaks.maxOfOrNull { r[it] } ?: continue
+            if (top > best) {
+                best = top
+                // The first strong lag, not a multiple of it
+                val lag = lags.first + peaks.first { r[it] >= FIRST_PEAK_FRACTION * top }
+                found = Stretch(start, lag)
             }
         }
         return found
     }
 
-    // First principal component, by power iteration
-    private fun mainAxis(axes: List<DoubleArray>, range: IntRange): DoubleArray? {
-        val parts = axes.map { centered(it.sliceArray(range)) }
-        val cov = parts.map { a ->
-            DoubleArray(3) { c -> a.indices.sumOf { a[it] * parts[c][it] } / a.size }
-        }
-        var v = doubleArrayOf(1.0, 1.0, 1.0)
-        repeat(50) {
-            val next = DoubleArray(3) { cov[it][0] * v[0] + cov[it][1] * v[1] + cov[it][2] * v[2] }
-            val norm = sqrt(next.sumOf { it * it })
-            if (norm < 1e-12) return null
-            v = DoubleArray(3) { next[it] / norm }
-        }
-        return v
+    // Axes that repeat inside the stretch count, the rest fade out.
+    private fun axisWeights(axes: List<DoubleArray>, stretch: Stretch) = DoubleArray(axes.size) {
+        val part = centered(axes[it].copyOfRange(stretch.start, stretch.start + WINDOW))
+        val r = autocorrelation(part, stretch.period) / (autocorrelation(part, 0) + 1e-12)
+        max(0.0, r) * max(0.0, r)
     }
 
-    private fun project(axes: List<DoubleArray>, v: DoubleArray, range: IntRange) =
-        DoubleArray(range.last - range.first + 1) {
-            val i = range.first + it
-            axes[0][i] * v[0] + axes[1][i] * v[1] + axes[2][i] * v[2]
-        }
-
-    private fun findPeriod(s: DoubleArray, fs: Int): Period {
-        val none = Period(0.0, 0.0)
-        val lo = (MIN_PERIOD_SEC * fs).toInt()
-        val hi = min((MAX_PERIOD_SEC * fs).toInt(), s.size / 2)
-        if (hi <= lo + 1) return none
-        val r = DoubleArray(hi + 2)
-        for (lag in lo - 1..hi + 1) r[lag] = autocorrelation(s, lag)
-        val peaks = (lo..hi).filter { r[it] > r[it - 1] && r[it] >= r[it + 1] }
-        val best = peaks.maxOfOrNull { r[it] } ?: return none
-        if (best <= 0) return none
-        val lag = peaks.first { r[it] >= FIRST_PEAK_FRACTION * best }
-        return Period(lag.toDouble() / fs, r[lag])
+    private fun autocorrelation(x: DoubleArray, lag: Int): Double {
+        var sum = 0.0
+        for (i in 0 until x.size - lag) sum += x[i] * x[i + lag]
+        return sum / (x.size - lag)
     }
 
-    private fun autocorrelation(s: DoubleArray, lag: Int): Double {
-        var xy = 0.0
-        var xx = 0.0
-        var yy = 0.0
-        for (i in 0 until s.size - lag) {
-            val x = s[i]
-            val y = s[i + lag]
-            xy += x * y
-            xx += x * x
-            yy += y * y
+    // Normalized cross-correlation of the template at every position, summed over the axes
+    private fun match(axes: List<DoubleArray>, template: List<DoubleArray>, weights: DoubleArray): Match {
+        val length = template[0].size
+        val n = axes[0].size - length + 1
+        val dot = DoubleArray(n)
+        val energy = DoubleArray(n)
+        var templateEnergy = 0.0
+        for (k in axes.indices) {
+            val weight = weights[k]
+            if (weight == 0.0) continue
+            val x = axes[k]
+            val t = centered(template[k])
+            templateEnergy += weight * t.sumOf { it * it }
+            for (p in 0 until n) {
+                var sum = 0.0
+                var squares = 0.0
+                var product = 0.0
+                for (i in 0 until length) {
+                    val v = x[p + i]
+                    sum += v
+                    squares += v * v
+                    product += v * t[i]
+                }
+                dot[p] += weight * product
+                energy[p] += weight * max(0.0, squares - sum * sum / length)
+            }
         }
-        return xy / sqrt(xx * yy + 1e-12)
+        return Match(
+            score = DoubleArray(n) { dot[it] / (sqrt(energy[it] * templateEnergy) + 1e-12) },
+            size = DoubleArray(n) { sqrt(energy[it] / templateEnergy) },
+        )
     }
 
-    private fun countPeaks(s: DoubleArray, lifting: IntRange, period: Double): List<Int> {
-        val minGap = (PEAK_DIST_FRACTION * period).toInt()
-        val candidates = (1 until s.size - 1)
-            .filter { s[it] > PEAK_THRESHOLD_SD && s[it] > s[it - 1] && s[it] >= s[it + 1] }
-        val inside = ArrayList<Int>()
-        for (c in candidates.filter { it in lifting }.sortedByDescending { s[it] }) {
-            if (inside.all { abs(it - c) >= minGap }) inside.add(c)
-        }
-        if (inside.isEmpty()) return emptyList()
-
-        val typical = median(inside.map { s[it] })
-        val heights = MIN_PEAK_FRACTION * typical..MAX_PEAK_FRACTION * typical
-        val peaks = ArrayDeque(inside.filter { s[it] >= heights.start }.sorted())
-
-        // Pick up the reps on either side that keep the same size and rhythm.
-        fun next(gap: (Int) -> Int) = candidates
-            .filter { gap(it) >= minGap && gap(it) <= MAX_GAP_PERIODS * period && s[it] in heights }
-            .maxByOrNull { s[it] }
-        while (true) peaks.addLast(next { it - peaks.last() } ?: break)
-        while (true) peaks.addFirst(next { peaks.first() - it } ?: break)
-        return peaks
+    // Best matches first, each at least MIN_GAP periods from any kept one
+    private fun pick(
+        match: Match,
+        period: Int,
+        threshold: Double = MATCH_MIN,
+        anySize: Boolean = false,
+    ): List<Int> {
+        val gap = (MIN_GAP * period).toInt()
+        val kept = ArrayList<Int>()
+        match.score.indices
+            .filter { match.score[it] >= threshold && (anySize || match.size[it] in SIZE_RANGE) }
+            .sortedByDescending { match.score[it] }
+            .forEach { i -> if (kept.all { abs(i - it) >= gap }) kept.add(i) }
+        return kept.sorted()
     }
 
-    private fun regularity(heights: DoubleArray, peaks: List<Int>, period: Double): Double {
-        if (peaks.size < 2) return 0.0
-        val gaps = peaks.zipWithNext { a, b -> (b - a) / period }
-        val spacing = 1 / (1 + sd(gaps.toDoubleArray()) + abs(median(gaps) - 1))
-        return spacing / (1 + sd(heights) / heights.average())
+    // Averages the reps in the stretch into one, starting at the quietest point of the cycle.
+    private fun learnTemplate(axes: List<DoubleArray>, weights: DoubleArray, stretch: Stretch): List<DoubleArray> {
+        val period = stretch.period
+        val core = axes.map { it.copyOfRange(stretch.start, stretch.start + WINDOW) }
+        var rep = cut(core, 0, period)
+        for (round in 1..2) {
+            val hits = pick(match(core, rep, weights), period, threshold = 0.3, anySize = true)
+            if (hits.size < 2) break
+            rep = average(hits.map { cut(core, it, period) })
+        }
+
+        val activity = DoubleArray(period) { i ->
+            rep.indices.sumOf { k ->
+                val step = rep[k][(i + 1) % period] - rep[k][i]
+                weights[k] * step * step
+            }
+        }
+        val cycles = smooth(activity + activity + activity, max(3, period / 8))
+        val anchor = stretch.start + (0 until period).minBy { cycles[period + it] }
+
+        val from = max(0, anchor - period)
+        val rest = axes.map { it.copyOfRange(from, it.size) }
+        val hits = pick(match(rest, cut(axes, anchor, period), weights), period, threshold = 0.5, anySize = true)
+            .map { it + from }
+            .filter { it in stretch.start - period..stretch.start + WINDOW }
+        return if (hits.isEmpty()) cut(axes, anchor, period) else average(hits.map { cut(axes, it, period) })
+    }
+
+    // The typical rep, cut at several points of the cycle: a set can start and end anywhere
+    // in it, and a template cut elsewhere misses the first or last rep.
+    private fun phaseTemplates(
+        axes: List<DoubleArray>,
+        weights: DoubleArray,
+        stretch: Stretch,
+    ): List<List<DoubleArray>> {
+        val period = stretch.period
+        val match = match(axes, learnTemplate(axes, weights, stretch), weights)
+        val hits = pick(match, period, anySize = true)
+            .filter { it in stretch.start - period..stretch.start + WINDOW }
+            .ifEmpty { listOf(match.score.indices.maxBy { match.score[it] }) }
+        return (0 until PHASES).mapNotNull { phase ->
+            hits.map { it + phase * period / PHASES }
+                .filter { it + period <= axes[0].size }
+                .map { cut(axes, it, period) }
+                .takeIf { it.isNotEmpty() }
+                ?.let(::average)
+        }
+    }
+
+    // The longest run without a long gap, so lone matches in setup and racking do not count
+    private fun chain(hits: List<Int>, period: Int): List<Int> {
+        val runs = ArrayList<ArrayList<Int>>()
+        for (hit in hits) {
+            if (runs.isEmpty() || hit - runs.last().last() > MAX_GAP * period) runs.add(ArrayList())
+            runs.last().add(hit)
+        }
+        return runs.maxByOrNull { it.size } ?: emptyList()
+    }
+
+    // Adds reps at both ends while they keep the rhythm and size. The noisier the run's own
+    // matches are, the weaker the added ones may be.
+    private fun extend(run: List<Int>, match: Match, period: Int): List<Int> {
+        if (run.isEmpty()) return run
+        val typical = median(run.map { match.size[it] })
+        val cutoff = (1 - NOISE_SLACK * (1 - median(run.map { match.score[it] }))).coerceIn(EXTEND_MIN, MATCH_MIN)
+        val near = EXTEND_GAP.start * period
+        val far = EXTEND_GAP.endInclusive * period
+
+        fun next(from: Double, to: Double): Int? {
+            val lo = max(0, from.toInt())
+            val hi = min(match.score.size, max(0, to.toInt()))
+            if (hi - lo < 3) return null
+            val i = (lo until hi).maxBy { match.score[it] }
+            val isPeak = i > lo && i < hi - 1
+            return i.takeIf { isPeak && match.score[i] >= cutoff && match.size[i] / typical in EXTEND_SIZE }
+        }
+
+        val reps = ArrayDeque(run)
+        while (true) reps.addFirst(next(reps.first() - far, reps.first() - near) ?: break)
+        while (true) reps.addLast(next(reps.last() + near, reps.last() + far) ?: break)
+        return reps
+    }
+
+    private fun cut(axes: List<DoubleArray>, start: Int, length: Int) =
+        axes.map { it.copyOfRange(start, start + length) }
+
+    private fun average(reps: List<List<DoubleArray>>) = reps[0].indices.map { k ->
+        DoubleArray(reps[0][k].size) { i -> reps.sumOf { it[k][i] } / reps.size }
     }
 
     private fun smooth(x: DoubleArray, window: Int): DoubleArray {
@@ -203,8 +286,6 @@ object RepCounter {
         val mean = x.average()
         return DoubleArray(x.size) { x[it] - mean }
     }
-
-    private fun sd(x: DoubleArray) = sqrt(centered(x).sumOf { it * it } / x.size)
 
     private fun median(x: List<Double>): Double {
         val sorted = x.sorted()
