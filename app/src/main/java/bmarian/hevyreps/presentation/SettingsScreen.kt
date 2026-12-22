@@ -19,7 +19,6 @@ fun SettingsScreen(app: HevyRepsApp, onSignedOut: () -> Unit) {
     var signingOut by remember { mutableStateOf(false) }
 
     Confirm("Sign out?", signingOut, onDismiss = { signingOut = false }) {
-        signingOut = false
         app.auth.disconnect()
         onSignedOut()
     }
@@ -33,7 +32,7 @@ fun SettingsScreen(app: HevyRepsApp, onSignedOut: () -> Unit) {
             }
         }
         item {
-            Item("Rest", clock(rest.toLong())) {
+            Item("Rest", clock(rest)) {
                 rest = RESTS[(RESTS.indexOf(rest) + 1) % RESTS.size]
                 s.rest = rest
             }

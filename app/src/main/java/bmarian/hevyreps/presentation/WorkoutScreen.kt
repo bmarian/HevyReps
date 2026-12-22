@@ -19,7 +19,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -37,7 +36,6 @@ import androidx.wear.compose.material3.ButtonDefaults
 import androidx.wear.compose.material3.CompactButton
 import androidx.wear.compose.material3.EdgeButton
 import androidx.wear.compose.material3.FilledTonalButton
-import androidx.wear.compose.material3.FilledTonalIconButton
 import androidx.wear.compose.material3.HorizontalPagerScaffold
 import androidx.wear.compose.material3.Icon
 import androidx.wear.compose.material3.MaterialTheme
@@ -164,7 +162,7 @@ private fun Ready(app: HevyRepsApp, w: Workout, units: Units, onPick: (String, C
         Row(Modifier.padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             if (ex.kind.weight) ValueButton(set.weightKg?.let { number(units.show(it)) } ?: "–", units.label) { onPick("weight", c) }
             if (ex.kind.reps) ValueButton(set.repText, "reps") { onPick("reps", c) }
-            if (ex.kind.timed) ValueButton(clock((set.seconds ?: 0).toLong()), "") { onPick("seconds", c) }
+            if (ex.kind.timed) ValueButton(clock(set.seconds), "") { onPick("seconds", c) }
         }
         ex.last.getOrNull(c.set)?.let { Caption("Last: ${it.summary(ex.kind, units)}") }
     }
@@ -229,7 +227,7 @@ private fun Lifting(app: HevyRepsApp, w: Workout) {
         while (counting) {
             delay(1000)
             val counted = withContext(Dispatchers.Default) { RepCounter.count(recorder.snapshot()).reps }
-            reps = maxOf(reps, counted)
+            reps = maxOf(reps, counted) // a recount can drop a rep
         }
     }
 
@@ -252,7 +250,6 @@ private fun Lifting(app: HevyRepsApp, w: Workout) {
 
     BackHandler { cancelling = true }
     Confirm("Cancel set?", cancelling, onDismiss = { cancelling = false }) {
-        cancelling = false
         app.workouts.update { it.copy(phase = Phase.READY, setStartedAt = null) }
     }
 
@@ -272,7 +269,7 @@ private fun Lifting(app: HevyRepsApp, w: Workout) {
         when {
             ex.kind.timed -> {
                 Text(clock(elapsed), style = MaterialTheme.typography.displayLarge)
-                target?.let { Caption("of ${clock(it.toLong())}") }
+                target?.let { Caption("of ${clock(it)}") }
             }
             counting -> {
                 Text("$reps", style = MaterialTheme.typography.displayLarge.copy(fontSize = 64.sp))
@@ -301,23 +298,22 @@ private fun LogSet(app: HevyRepsApp, w: Workout, units: Units, onPick: (String, 
 
     fun log() {
         val now = System.currentTimeMillis()
-        val started = w.setStartedAt ?: now
         val logged = w.log(draft, now, app.settings.rest)
         app.workouts.update { logged }
         val sensors = app.workouts.lastSet
-        app.workouts.lastSet = null
         if (sensors != null && app.settings.saveSensorData && ex.kind.reps) {
-            val user = app.auth.username
+            val (recording, counted) = sensors
+            val started = Instant.ofEpochMilli(w.setStartedAt ?: now)
             scope.launch(Dispatchers.IO) {
-                app.storage.save(ex.title, user, draft.reps ?: 0, sensors.second, sensors.first, Instant.ofEpochMilli(started))
+                app.storage.save(ex.title, app.auth.username, draft.reps ?: 0, counted, recording, started)
             }
         }
+        app.workouts.lastSet = null
         if (logged.cursor == null) onFinish()
     }
 
     BackHandler { discarding = true }
     Confirm("Discard set?", discarding, onDismiss = { discarding = false }) {
-        discarding = false
         app.workouts.update { it.copy(phase = Phase.READY, draft = null, setStartedAt = null) }
     }
 
@@ -331,14 +327,7 @@ private fun LogSet(app: HevyRepsApp, w: Workout, units: Units, onPick: (String, 
             }
         },
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            FilledTonalIconButton(onClick = { change(-1) }) { Icon(Icons.Filled.Minus, contentDescription = "Less") }
-            Text(
-                if (ex.kind.timed) clock((draft.seconds ?: 0).toLong()) else "${draft.reps ?: 0}",
-                style = MaterialTheme.typography.displayMedium,
-            )
-            FilledTonalIconButton(onClick = { change(1) }) { Icon(Icons.Filled.Add, contentDescription = "More") }
-        }
+        MinusPlus(if (ex.kind.timed) clock(draft.seconds) else "${draft.reps ?: 0}", ::change)
         if (!ex.kind.timed) Caption("reps")
         if (ex.kind.weight) SmallButton(units.format(draft.weightKg)) { onPick("draft", c) }
     }
@@ -348,7 +337,6 @@ private fun LogSet(app: HevyRepsApp, w: Workout, units: Units, onPick: (String, 
 private fun Controls(app: HevyRepsApp, w: Workout, units: Units, onFinish: () -> Unit, onLeave: () -> Unit) {
     var discarding by remember { mutableStateOf(false) }
     Confirm("Discard workout?", discarding, onDismiss = { discarding = false }) {
-        discarding = false
         app.workouts.discard()
         onLeave()
     }

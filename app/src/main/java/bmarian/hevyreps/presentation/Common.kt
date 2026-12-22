@@ -6,9 +6,12 @@ import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.State
@@ -31,6 +34,8 @@ import androidx.wear.compose.material3.AlertDialogDefaults
 import androidx.wear.compose.material3.Button
 import androidx.wear.compose.material3.ButtonDefaults
 import androidx.wear.compose.material3.CircularProgressIndicator
+import androidx.wear.compose.material3.FilledTonalIconButton
+import androidx.wear.compose.material3.Icon
 import androidx.wear.compose.material3.ListHeader
 import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.ScreenScaffold
@@ -135,12 +140,26 @@ fun Toggle(text: String, on: Boolean, onChange: (Boolean) -> Unit) {
 }
 
 @Composable
+fun MinusPlus(value: String, onChange: (Int) -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        FilledTonalIconButton(onClick = { onChange(-1) }) { Icon(Icons.Filled.Minus, contentDescription = "Less") }
+        Text(value, style = MaterialTheme.typography.displayMedium)
+        FilledTonalIconButton(onClick = { onChange(1) }) { Icon(Icons.Filled.Add, contentDescription = "More") }
+    }
+}
+
+@Composable
 fun Confirm(title: String, visible: Boolean, onDismiss: () -> Unit, onConfirm: () -> Unit) {
     AlertDialog(
         visible = visible,
         onDismissRequest = onDismiss,
         title = { Text(title) },
-        confirmButton = { AlertDialogDefaults.ConfirmButton(onClick = onConfirm) },
+        confirmButton = {
+            AlertDialogDefaults.ConfirmButton(onClick = {
+                onDismiss()
+                onConfirm()
+            })
+        },
         dismissButton = { AlertDialogDefaults.DismissButton(onClick = onDismiss) },
     )
 }

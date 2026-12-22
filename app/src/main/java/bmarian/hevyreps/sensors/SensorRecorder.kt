@@ -12,12 +12,9 @@ private const val SAMPLING_PERIOD_US = 10_000
 
 data class Sample(val t: Long, val x: Float, val y: Float, val z: Float)
 
-data class Recording(val accel: List<Sample>, val gyro: List<Sample>) {
-    val durationSec get() = maxOf(accel.durationSec, gyro.durationSec)
-}
+data class Recording(val accel: List<Sample>, val gyro: List<Sample>)
 
-val List<Sample>.durationSec get() = if (size < 2) 0.0 else (last().t - first().t) / 1e9
-val List<Sample>.rateHz get() = if (size < 2) 0.0 else (size - 1) / durationSec
+val List<Sample>.rateHz get() = if (size < 2) 0.0 else (size - 1) * 1e9 / (last().t - first().t)
 
 class SensorRecorder(context: Context) : SensorEventListener {
     private val manager = context.getSystemService(SensorManager::class.java)
@@ -26,8 +23,6 @@ class SensorRecorder(context: Context) : SensorEventListener {
     private val accel = ArrayList<Sample>()
     private val gyro = ArrayList<Sample>()
     private var thread: HandlerThread? = null
-
-    val hasGyro = gyroSensor != null
 
     fun start() {
         if (thread != null) return

@@ -1,39 +1,20 @@
-"""Counts the reps in every recorded set, as the watch does, and scores it against the real count.
+"""Counts the reps in every recorded set like the watch does and scores it against the real count.
 
-It finds each rep instead of trimming a window and counting inside it:
+    python analysis/analyze.py [folder] [--plot]
 
-  1. clean     resample gyro + accel to one 50 Hz grid, smooth twice,
-               remove slow drift. All 6 axes kept, no PCA. Once the rep period is known the
-               drift is removed again over one period, so setup movement does not leak into
-               the first and last reps.
-  2. weigh     each axis by how well it repeats inside the most periodic stretch, so
-               noisy axes (gyro on a hack squat) fade out instead of being dropped.
-  3. learn     one rep: cut the periodic stretch into cycles, line them up, average.
-               Done at 8 starting points in the cycle, because a set can start and end
-               anywhere in it and a template cut elsewhere misses the first or last rep.
-  4. match     slide each template over the whole recording (normalized cross-correlation
-               summed over the axes). Every strong, well-separated match of a similar size
-               is a candidate rep. The template may hang up to 40% off either end of the
-               recording, so a set stopped right at its last rep still counts it.
-  5. chain     keep the longest run of matches without a long gap, so lone matches in setup
-               and racking do not count.
-  6. extend    grow that run from both ends with a cutoff that follows the noise: when even
-               the good reps match poorly (abductor, the wrist barely moves), weaker ones
-               are accepted too, if they keep the rhythm and size.
+How a set is counted:
+  1. clean     both sensors on one 50 Hz grid, smoothed, slow drift removed
+  2. weigh     axes that repeat well count more
+  3. learn     average the most periodic stretch into one rep, cut at 8 points of the cycle
+  4. match     slide each cut over the recording and keep the strong matches
+  5. chain     keep the longest run without a long gap
+  6. extend    grow the run at both ends while the rhythm and size hold
 
-The answer is the second longest run over the 8 templates: one odd template cannot raise it.
-
-Every recording is taken to be a real set: one without reps still gets a count.
-Keep in sync with RepCounter.kt.
-
-    python analysis/analyze.py [recordings] [--plot]
-
-Prints the count for every set, then how often it is exact or within 1 rep, by exercise and
-by label. With --plot, each exercise folder gets a plot_<exercise>.png of all its sets.
-Needs numpy, and matplotlib for --plot.
+The second longest of the 8 runs is the count. Keep in sync with RepCounter.kt.
 """
 import argparse
 from collections import defaultdict
+from datetime import datetime
 from pathlib import Path
 
 import numpy as np
@@ -46,18 +27,17 @@ WINDOW_SEC = 7.0
 HOP_SEC = 0.25
 MIN_PERIOD_SEC = 0.8
 MAX_PERIOD_SEC = 4.0
-MATCH_MIN = 0.8              # how well a stretch must match the template to be a rep
-SIZE_RANGE = (0.45, 2.5)     # its size relative to the template
-MIN_GAP = 0.6                # matches closer than this many periods are the same rep
-MAX_GAP = 2.2                # matches further apart than this many periods are not one set
-DRIFT_PERIODS = 1.0          # drift window once the period is known
-NOISE_SLACK = 6.0            # how fast the cutoff drops as the run's own matches get worse
-EXTEND_MIN = 0.5             # but never below this
-EXTEND_GAP = (0.7, 1.3)      # periods from the last rep to one added at the ends
-EXTEND_SIZE = (0.5, 2.0)     # its size relative to the reps in the run
-LOW_REPS = 4                 # sets this short get their own row in the summary
-PHASES = 8                   # starting points in the cycle to cut a template at
-EDGE = 0.4                   # how much of a rep may be cut off by the start or end of the recording
+MATCH_MIN = 0.8              # match needed to be a rep
+SIZE_RANGE = (0.45, 2.5)     # size next to the template
+MIN_GAP = 0.6                # gaps are in rep periods
+MAX_GAP = 2.2
+NOISE_SLACK = 6.0            # how fast the cutoff drops when the run itself matches poorly
+EXTEND_MIN = 0.5
+EXTEND_GAP = (0.7, 1.3)
+EXTEND_SIZE = (0.5, 2.0)     # size next to the reps in the run
+PHASES = 8
+EDGE = 0.4                   # part of a rep that may be cut off by the start or stop
+LOW_REPS = 4                 # sets this short get their own row
 
 
 def load(path):
@@ -81,7 +61,7 @@ def smooth(x, window):
 
 
 def clean(data):
-    """Both sensors on one grid: returns seconds and a smoothed 6 x N array (gyro xyz, accel xyz)."""
+    """Seconds, and a smoothed 6 x N array: gyro xyz, accel xyz."""
     present = [s for s in "ga" if len(data[s]) >= 10]
     if not present:
         return None, None
@@ -107,7 +87,7 @@ def remove_drift(x, window):
 
 
 def autocorr(x, lo, hi):
-    """Normalized autocorrelation of each row of x at lags lo..hi-1 (rows x lags)."""
+    """Normalized autocorrelation of each row at lags lo..hi-1."""
     x = x - x.mean(axis=1, keepdims=True)
     n = x.shape[1]
     spec = np.fft.rfft(x, 2 * n, axis=1)
@@ -117,7 +97,7 @@ def autocorr(x, lo, hi):
 
 
 def periodic_stretch(x):
-    """The most periodic 7 s window: its start and the rep period."""
+    """Start of the most periodic window, and its rep period."""
     win, hop = int(WINDOW_SEC * FS), int(HOP_SEC * FS)
     lo, hi = int(MIN_PERIOD_SEC * FS), int(MAX_PERIOD_SEC * FS)
     z = x / (x.std(axis=1, keepdims=True) + 1e-12)
@@ -131,28 +111,21 @@ def periodic_stretch(x):
         top = ac[peaks].max()
         if top <= 0:
             continue
-        k = next(p for p in peaks if ac[p] >= 0.8 * top)     # first strong lag, not a multiple
+        k = next(p for p in peaks if ac[p] >= 0.8 * top)    # first strong lag, not a multiple
         if best is None or top > best[0]:
             best = (top, start, lo + k)
-    if best is None:
-        return None
-    return best[1:]
+    return best and best[1:]
 
 
 def axis_weights(x, start, period):
-    """Axes that repeat inside the stretch count, the rest fade out."""
     part = x[:, start:start + int(WINDOW_SEC * FS)]
     return np.clip(autocorr(part, period, period + 1)[:, 0], 0, None) ** 2
 
 
 def match_curve(x, template, weights, edge=0):
-    """Normalized cross-correlation of the template at every position, summed over axes.
-
-    With edge > 0 the template also slides that far past both ends of the recording and is
-    compared on the part that overlaps, so a set cut right at its first or last rep keeps it.
-    """
+    """Normalized cross-correlation; the template may hang over both ends by edge samples."""
     padded = np.pad(x, ((0, 0), (edge, edge)), constant_values=np.nan)
-    windows = sliding_window_view(padded, template.shape[1], axis=1)    # axes x positions x L
+    windows = sliding_window_view(padded, template.shape[1], axis=1)    # axes x positions x length
     inside = ~np.isnan(windows[0])
 
     def centered(a):
@@ -168,30 +141,27 @@ def match_curve(x, template, weights, edge=0):
 
 
 def pick(score, energy, period, threshold=MATCH_MIN):
-    """Best matches first, each at least MIN_GAP periods from any kept one."""
+    """Best matches first, at least MIN_GAP periods apart."""
     gap = int(MIN_GAP * period)
     ok = (score >= threshold) & (energy >= SIZE_RANGE[0]) & (energy <= SIZE_RANGE[1])
     kept = []
     for i in np.argsort(-score):
-        if not ok[i]:
-            continue
-        if all(abs(i - k) >= gap for k in kept):
+        if ok[i] and all(abs(i - k) >= gap for k in kept):
             kept.append(int(i))
     return sorted(kept)
 
 
 def learn_template(x, weights, start, period):
-    """Average the reps in the periodic stretch into one, starting at the quietest point."""
+    """The average rep of the stretch, starting at the quietest point of the cycle."""
     L = period
     core = x[:, start:start + int(WINDOW_SEC * FS)]
     first = core[:, :L]
-    for _ in range(2):                                             # refine twice
+    for _ in range(2):
         score, energy = match_curve(core, first, weights)
         hits = pick(score, np.ones_like(score), L, threshold=0.3)
         if len(hits) < 2:
             break
         first = np.mean([core[:, h:h + L] for h in hits], axis=0)
-    # start the template at the quietest phase of the cycle
     activity = (weights[:, None] * np.diff(first, axis=1, append=first[:, :1]) ** 2).sum(axis=0)
     activity = smooth(np.concatenate([activity, activity, activity]), max(3, L // 8))[L:2 * L]
     phase = int(np.argmin(activity))
@@ -204,7 +174,7 @@ def learn_template(x, weights, start, period):
 
 
 def phase_templates(x, weights, start, period):
-    """The typical rep, cut at PHASES different points of the cycle."""
+    """The average rep cut at several points of the cycle, since a set can start anywhere in it."""
     first = learn_template(x, weights, start, period)
     score, _ = match_curve(x, first, weights)
     hits = [h for h in pick(score, np.ones_like(score), period)
@@ -219,7 +189,7 @@ def phase_templates(x, weights, start, period):
 
 
 def chain(hits, period):
-    """The longest run of matches with no gap over MAX_GAP periods."""
+    """The longest run without a long gap, which drops stray matches in setup and racking."""
     runs = [[]]
     for h in hits:
         if runs[-1] and h - runs[-1][-1] > MAX_GAP * period:
@@ -229,14 +199,12 @@ def chain(hits, period):
 
 
 def edge_cutoff(score, run):
-    """The match needed for reps added at the ends: lower when the run itself matches poorly."""
     if not run:
         return MATCH_MIN
     return float(np.clip(1 - NOISE_SLACK * (1 - np.median(score[run])), EXTEND_MIN, MATCH_MIN))
 
 
 def extend(reps, score, energy, period):
-    """Add reps at both ends of the run, as long as they keep its rhythm and size."""
     if not reps:
         return reps
     reps = list(reps)
@@ -253,8 +221,8 @@ def extend(reps, score, energy, period):
                 break
             i = int(np.argmax(part))
             size = energy[lo + i] / typical
-            if (i in (0, len(part) - 1) or part[i] < cutoff            # not a peak, or too weak
-                    or not EXTEND_SIZE[0] <= size <= EXTEND_SIZE[1]):
+            is_peak = 0 < i < len(part) - 1
+            if not is_peak or part[i] < cutoff or not EXTEND_SIZE[0] <= size <= EXTEND_SIZE[1]:
                 break
             reps.insert(0 if step < 0 else len(reps), lo + i)
     return reps
@@ -268,7 +236,7 @@ def count(data):
     if found is None:
         return None
     start, period = found
-    x = remove_drift(smoothed, DRIFT_PERIODS * period)
+    x = remove_drift(smoothed, period)  # keeps setup movement out of the first and last reps
     weights = axis_weights(x, start, period)
     if not weights.any():
         return None
@@ -281,7 +249,7 @@ def count(data):
     results.sort(key=lambda r: len(r[0]), reverse=True)
     reps, run, score, energy, template = results[min(1, len(results) - 1)]
 
-    def on_grid(a, fill):                       # positions are shifted by edge: put them back on the grid
+    def on_grid(a, fill):
         a = a[edge:edge + x.shape[1]]
         return np.pad(a, (0, x.shape[1] - len(a)), constant_values=fill)
 
@@ -291,7 +259,6 @@ def count(data):
 
 
 def plot(sets, out):
-    """One row per set: gyro, accel, and how well each moment matches a rep."""
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
@@ -333,7 +300,7 @@ def plot(sets, out):
             row[2].plot(grid[starts], score[starts], "o", ms=6, color="#e34948")
             row[2].set_ylim(-0.6, 1.05)
 
-        time = f"{path.name[6:8]} Dec {path.name[9:11]}:{path.name[11:13]}"
+        time = datetime.strptime(path.name[:15], "%Y%m%d-%H%M%S").strftime("%d %b %H:%M")
         labels = meta.get("labels", "").replace(";", ", ") or "no label"
         verdict = "✓" if counted == real else f"off by {counted - real:+d}"
         row[0].set_title(f"{time}  {labels}  |  real reps: {real}", loc="left", fontweight="bold", fontsize=11)
@@ -379,15 +346,15 @@ def main():
     for path in sorted(args.folder.rglob("*.csv")):
         meta, data = load(path)
         if not any(len(d) for d in data.values()):
-            continue                                               # not a recording
+            continue
         result = count(data)
         counted, real = (result["reps"] if result else 0), int(meta["actual_reps"])
         print(f"{path.name[:48]:48} {real:4} {counted:5}")
         sets[path.parent].append((path, meta, data, result))
 
         by_exercise[meta["exercise_name"]].append(counted - real)
-        if real == 0:
-            continue                                               # "Not lifting" only scores in its own row
+        if real == 0:  # "Not lifting"
+            continue
         lifts.append(counted - real)
         labels = [label for label in meta.get("labels", "").split(";") if label]
         if real <= LOW_REPS:

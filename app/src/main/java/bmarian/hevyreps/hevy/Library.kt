@@ -31,7 +31,6 @@ data class Plan(
     val folderId: Int?,
     val routineId: String?,
     val startTime: String?,
-    val endTime: String?,
     val exercises: List<PlanExercise>,
 )
 
@@ -85,11 +84,7 @@ class Library(context: Context, private val api: HevyApi, private val settings: 
 
     private suspend fun kinds(ids: List<String>): Map<String, Kind> = coroutineScope {
         val cache = File(dir, "templates.json")
-        val known = try {
-            JSONObject(cache.readText())
-        } catch (_: Exception) {
-            JSONObject()
-        }
+        val known = runCatching { JSONObject(cache.readText()) }.getOrElse { JSONObject() }
         ids.filter { !known.has(it) }.map { id ->
             async {
                 try {
@@ -120,12 +115,10 @@ class Library(context: Context, private val api: HevyApi, private val settings: 
         else -> Kind.REPS
     }
 
-    private fun target(s: WorkSet, last: WorkSet?) = WorkSet(
-        type = s.type,
+    private fun target(s: WorkSet, last: WorkSet?) = s.copy(
         weightKg = s.weightKg?.takeIf { it > 0 } ?: last?.weightKg ?: s.weightKg,
         reps = if (s.repRange != null) null else s.reps ?: last?.reps,
         seconds = s.seconds ?: last?.seconds,
-        repRange = s.repRange,
     )
 
     private fun read(name: String) = try {
@@ -143,7 +136,6 @@ private fun plan(j: JSONObject) = Plan(
     folderId = j.int("folder_id"),
     routineId = j.text("routine_id"),
     startTime = j.text("start_time"),
-    endTime = j.text("end_time"),
     exercises = j.objects("exercises").map { e ->
         PlanExercise(
             templateId = e.getString("exercise_template_id"),

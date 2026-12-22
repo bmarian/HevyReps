@@ -28,7 +28,7 @@ fun Modifier.bezelSteps(active: Boolean, onStep: (Int) -> Unit): Modifier {
     val focus = remember { FocusRequester() }
     val view = LocalView.current
     val packageManager = LocalContext.current.packageManager
-    // A clicking bezel sends one event per click, a smooth crown sends many small ones.
+    // A bezel sends one event per click, a crown many small ones
     val clicks = remember { packageManager.hasSystemFeature("android.hardware.rotaryencoder.lowres") }
     val crownStep = with(LocalDensity.current) { CROWN_STEP.toPx() }
     var travelled by remember { mutableFloatStateOf(0f) }

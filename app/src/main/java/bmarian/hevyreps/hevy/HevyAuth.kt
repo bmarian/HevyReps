@@ -20,6 +20,7 @@ import org.json.JSONObject
 
 class HevyAuth(private val context: Context) {
     private val file = File(context.noBackupFilesDir, "hevy_tokens.json")
+    // Refresh tokens work once, so only one refresh at a time
     private val lock = Mutex()
 
     val signedIn get() = file.exists()
@@ -36,11 +37,9 @@ class HevyAuth(private val context: Context) {
                 .setCodeChallenge(CodeChallenge(verifier))
                 .build()
         )
-        if (url.getQueryParameter("state") != state) throw HevyException("Sign-in failed")
-        url.getQueryParameter("error")?.let {
-            throw HevyException(if (it == "access_denied") "Access denied" else "Sign-in failed")
-        }
-        val code = url.getQueryParameter("code") ?: throw HevyException("Sign-in failed")
+        if (url.getQueryParameter("error") == "access_denied") throw HevyException("Access denied")
+        val code = url.getQueryParameter("code")
+        if (code == null || url.getQueryParameter("state") != state) throw HevyException("Sign-in failed")
         val body = JSONObject().put("code", code).put("code_verifier", verifier.value)
         lock.withLock { save(http("$SERVER/oauth/token", body)) }
     }
@@ -53,8 +52,9 @@ class HevyAuth(private val context: Context) {
         val fresh = try {
             http("$SERVER/oauth/refresh", JSONObject().put("refresh_token", tokens.getString("refresh_token")))
         } catch (e: HevyException) {
-            if (e.status in 400..499) file.delete()
-            throw HevyException(e.message.orEmpty(), if (e.status in 400..499) 401 else e.status)
+            if (e.status !in 400..499) throw e
+            file.delete()
+            throw HevyException("Signed out", 401)
         }
         save(fresh.put("username", tokens.optString("username")).put("user_id", tokens.optString("user_id")))
         fresh.getString("access_token")
@@ -103,7 +103,7 @@ class HevyAuth(private val context: Context) {
 
     private companion object {
         const val AUTHORIZE_URL = "https://hevy.com/oauth/authorize"
-        const val SERVER = "https://hevy.ionuthada.online"
+        const val SERVER = "https://hevy.ionuthada.online" // holds the client secret
         const val CLIENT_ID = "c9ee8ea2e6e7b3a9fb7581322df4786e"
     }
 }

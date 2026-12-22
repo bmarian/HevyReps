@@ -8,9 +8,8 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sqrt
 
-// Counts the reps of a finished set: learns what one rep looks like from the most periodic
-// stretch, then finds every place in the recording that looks like it.
-// Keep in sync with analysis/analyze.py, which explains each step.
+// Learns what one rep looks like from the most periodic stretch of a set, then counts every
+// place that looks like it. Keep in sync with analysis/analyze.py.
 object RepCounter {
     private const val FS = 50
     private const val SMOOTH = FS / 4
@@ -40,29 +39,29 @@ object RepCounter {
 
     private class Stretch(val start: Int, val period: Int)
 
-    // How well the template fits at each position, and the size of the movement relative to it
+    // How well the template fits at each position, and how big the movement is next to it
     private class Match(val score: DoubleArray, val size: DoubleArray)
 
     fun count(recording: Recording): Result {
         val smoothed = clean(recording) ?: return Result.NONE
         val stretch = periodicStretch(removeDrift(smoothed, DRIFT)) ?: return Result.NONE
         val period = stretch.period
-        // A window of one period keeps setup movement from leaking into the first and last reps.
+        // Drift over one period keeps setup movement out of the first and last reps
         val axes = removeDrift(smoothed, period)
         val weights = axisWeights(axes, stretch)
         if (weights.all { it == 0.0 }) return Result.NONE
 
-        // A rep cut off by the start or end of the recording still counts if most of it is there.
+        // Reps cut off by the start or stop count if most of the rep is there
         val edge = (EDGE * period).toInt()
         val counts = phaseTemplates(axes, weights, stretch).map { template ->
             val match = match(axes, template, weights, edge)
             extend(chain(pick(match, period), period), match, period).size
         }.sortedDescending()
-        // The second highest, so that one odd template cannot raise the count
+        // Second highest, so one odd template can't raise the count
         return Result(counts[min(1, counts.lastIndex)], period.toDouble() / FS, "template")
     }
 
-    // Both sensors on one 50 Hz grid and smoothed: gyro xyz, then accel xyz
+    // Gyro xyz and accel xyz, smoothed, on one 50 Hz grid
     private fun clean(recording: Recording): List<DoubleArray>? {
         val sensors = listOf(recording.gyro, recording.accel)
         val present = sensors.filter { it.size >= 10 }
@@ -98,7 +97,7 @@ object RepCounter {
         DoubleArray(axis.size) { axis[it] - drift[it] }
     }
 
-    // The window that repeats best, and the rep period in it
+    // The window that repeats best and its rep period
     private fun periodicStretch(axes: List<DoubleArray>): Stretch? {
         val lags = MIN_PERIOD until min(MAX_PERIOD, WINDOW / 2)
         var best = 0.0
@@ -122,7 +121,7 @@ object RepCounter {
         return found
     }
 
-    // Axes that repeat inside the stretch count, the rest fade out.
+    // Axes that don't repeat fade out
     private fun axisWeights(axes: List<DoubleArray>, stretch: Stretch) = DoubleArray(axes.size) {
         val part = centered(axes[it].copyOfRange(stretch.start, stretch.start + WINDOW))
         val r = autocorrelation(part, stretch.period) / (autocorrelation(part, 0) + 1e-12)
@@ -135,8 +134,7 @@ object RepCounter {
         return sum / (x.size - lag)
     }
 
-    // Normalized cross-correlation of the template at every position, summed over the axes
-    // With edge > 0 the template also slides that far past both ends, compared on the part that overlaps.
+    // Normalized cross-correlation; the template may hang over both ends by edge samples
     private fun match(
         axes: List<DoubleArray>,
         template: List<DoubleArray>,
@@ -183,7 +181,7 @@ object RepCounter {
         )
     }
 
-    // Best matches first, each at least MIN_GAP periods from any kept one
+    // Best matches first, at least MIN_GAP periods apart
     private fun pick(
         match: Match,
         period: Int,
@@ -199,7 +197,7 @@ object RepCounter {
         return kept.sorted()
     }
 
-    // Averages the reps in the stretch into one, starting at the quietest point of the cycle.
+    // The average rep of the stretch, starting at the quietest point of the cycle
     private fun learnTemplate(axes: List<DoubleArray>, weights: DoubleArray, stretch: Stretch): List<DoubleArray> {
         val period = stretch.period
         val core = axes.map { it.copyOfRange(stretch.start, stretch.start + WINDOW) }
@@ -227,8 +225,7 @@ object RepCounter {
         return if (hits.isEmpty()) cut(axes, anchor, period) else average(hits.map { cut(axes, it, period) })
     }
 
-    // The typical rep, cut at several points of the cycle: a set can start and end anywhere
-    // in it, and a template cut elsewhere misses the first or last rep.
+    // A set can start anywhere in the cycle, so cut the rep at several points of it
     private fun phaseTemplates(
         axes: List<DoubleArray>,
         weights: DoubleArray,
@@ -248,7 +245,7 @@ object RepCounter {
         }
     }
 
-    // The longest run without a long gap, so lone matches in setup and racking do not count
+    // The longest run without a long gap, which drops stray matches in setup and racking
     private fun chain(hits: List<Int>, period: Int): List<Int> {
         val runs = ArrayList<ArrayList<Int>>()
         for (hit in hits) {
@@ -258,8 +255,7 @@ object RepCounter {
         return runs.maxByOrNull { it.size } ?: emptyList()
     }
 
-    // Adds reps at both ends while they keep the rhythm and size. The noisier the run's own
-    // matches are, the weaker the added ones may be.
+    // Adds reps at both ends while they keep the rhythm and size; a noisy run gets a lower cutoff
     private fun extend(run: List<Int>, match: Match, period: Int): List<Int> {
         if (run.isEmpty()) return run
         val typical = median(run.map { match.size[it] })

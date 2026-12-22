@@ -1,14 +1,5 @@
 package bmarian.hevyreps.workout
 
-import bmarian.hevyreps.hevy.int
-import bmarian.hevyreps.hevy.number
-import bmarian.hevyreps.hevy.objects
-import bmarian.hevyreps.hevy.text
-import java.time.Instant
-import java.time.temporal.ChronoUnit
-import org.json.JSONArray
-import org.json.JSONObject
-
 enum class Kind(val weight: Boolean, val reps: Boolean, val timed: Boolean) {
     WEIGHT_REPS(true, true, false),
     REPS(false, true, false),
@@ -85,8 +76,6 @@ data class Workout(
     val counted get() = exercises.flatMap { it.sets }.filter { it.done && it.counted != null }
 }
 
-fun Workout.setAt(c: Cursor) = exercises[c.ex].sets[c.set]
-
 fun Workout.withExercise(i: Int, change: (WorkExercise) -> WorkExercise) =
     copy(exercises = exercises.toMutableList().also { it[i] = change(it[i]) })
 
@@ -102,6 +91,7 @@ fun Workout.group(i: Int): IntRange {
     return from..to
 }
 
+// Supersets take turns: the exercise with the fewest sets done goes next
 fun Workout.next(from: Int, after: Int? = null): Cursor? {
     for (k in (from until exercises.size) + (0 until from)) {
         val open = group(k).filter { exercises[it].open }
@@ -115,135 +105,37 @@ fun Workout.next(from: Int, after: Int? = null): Cursor? {
 }
 
 fun Workout.fixCursor(): Workout {
-    val c = cursor
-    val fine = c != null && exercises.getOrNull(c.ex)?.open == true &&
-        exercises[c.ex].sets.getOrNull(c.set)?.done == false
-    return if (fine) this else copy(cursor = next(c?.ex ?: 0))
+    val c = cursor ?: return copy(cursor = next(0))
+    val e = exercises[c.ex]
+    return if (e.open && e.sets.getOrNull(c.set)?.done == false) this else copy(cursor = next(c.ex))
 }
 
 fun Workout.log(set: WorkSet, now: Long, defaultRest: Int): Workout {
     val c = cursor ?: return this
     val logged = withSet(c, set.copy(done = true)).copy(phase = Phase.READY, draft = null, setStartedAt = null)
     val next = logged.next(c.ex, after = c.ex)
-    val sameRound = next != null && next.ex in group(c.ex) && next.ex > c.ex
     val rest = exercises[c.ex].restSeconds ?: defaultRest
-    return if (next == null || sameRound || rest <= 0) logged.copy(cursor = next)
-    else logged.copy(cursor = next, phase = Phase.REST, restSeconds = rest, restEndsAt = now + rest * 1000L)
+    val midSuperset = next != null && next.ex > c.ex && next.ex in group(c.ex)
+    if (next == null || midSuperset || rest <= 0) return logged.copy(cursor = next)
+    return logged.copy(cursor = next, phase = Phase.REST, restSeconds = rest, restEndsAt = now + rest * 1000L)
 }
 
 fun Workout.endRest() = if (phase == Phase.REST) copy(phase = Phase.READY, restEndsAt = null) else this
 
-fun Workout.focus(i: Int) = exercises[i].sets.indexOfFirst { !it.done }
-    .takeIf { it >= 0 && exercises[i].open }
-    ?.let { copy(cursor = Cursor(i, it), phase = Phase.READY, restEndsAt = null) } ?: this
-
-fun Workout.addSet(i: Int) = withExercise(i) { e ->
-    val copy = (e.sets.lastOrNull() ?: WorkSet()).copy(done = false, counted = null)
-    e.copy(sets = e.sets + copy, skipped = false)
-}.fixCursor()
-
-fun Workout.removeSet(c: Cursor) = withExercise(c.ex) { e ->
-    e.copy(sets = e.sets.filterIndexed { i, _ -> i != c.set })
-}.let { if (cursor?.ex == c.ex) it.copy(cursor = null) else it }.fixCursor()
-
-fun Workout.toggleSkip(i: Int) = withExercise(i) { it.copy(skipped = !it.skipped) }.fixCursor()
-
-fun Workout.toHevy(endedAt: Long): JSONObject {
-    val list = JSONArray()
-    for (e in exercises) {
-        val sets = e.sets.filter { it.done }
-        if (sets.isEmpty()) continue
-        list.put(
-            JSONObject()
-                .put("exercise_template_id", e.templateId)
-                .put("superset_id", e.supersetId ?: JSONObject.NULL)
-                .put("notes", e.notes ?: JSONObject.NULL)
-                .put("sets", JSONArray(sets.map { s ->
-                    JSONObject()
-                        .put("type", s.type)
-                        .put("weight_kg", if (e.kind.weight) s.weightKg ?: 0.0 else JSONObject.NULL)
-                        .put("reps", if (e.kind.reps) s.reps ?: 0 else JSONObject.NULL)
-                        .put("duration_seconds", if (e.kind.timed) s.seconds ?: 0 else JSONObject.NULL)
-                }))
-        )
-    }
-    return JSONObject().put(
-        "workout", JSONObject()
-            .put("title", title)
-            .put("start_time", iso(startedAt))
-            .put("end_time", iso(endedAt))
-            .put("is_private", hidden)
-            .put("exercises", list)
-    )
+fun Workout.focus(i: Int): Workout {
+    val e = exercises[i]
+    if (!e.open) return this
+    return copy(cursor = Cursor(i, e.sets.indexOfFirst { !it.done }), phase = Phase.READY, restEndsAt = null)
 }
 
-private fun iso(ms: Long) = Instant.ofEpochMilli(ms).truncatedTo(ChronoUnit.SECONDS).toString()
+fun Workout.addSet(i: Int) = withExercise(i) { e ->
+    val last = e.sets.lastOrNull() ?: WorkSet()
+    e.copy(sets = e.sets + last.copy(done = false, counted = null), skipped = false)
+}.fixCursor()
 
-fun Workout.json(): JSONObject = JSONObject()
-    .put("title", title)
-    .put("startedAt", startedAt)
-    .put("exercises", JSONArray(exercises.map { it.json() }))
-    .putOpt("cursor", cursor?.let { JSONObject().put("ex", it.ex).put("set", it.set) })
-    .put("phase", phase.name)
-    .putOpt("setStartedAt", setStartedAt)
-    .putOpt("draft", draft?.json())
-    .putOpt("restEndsAt", restEndsAt)
-    .put("restSeconds", restSeconds)
-    .put("countReps", countReps)
-    .put("hidden", hidden)
+fun Workout.removeSet(c: Cursor): Workout {
+    val left = withExercise(c.ex) { e -> e.copy(sets = e.sets.filterIndexed { i, _ -> i != c.set }) }
+    return if (cursor?.ex == c.ex) left.copy(cursor = left.next(c.ex)) else left
+}
 
-fun workout(j: JSONObject) = Workout(
-    title = j.getString("title"),
-    startedAt = j.getLong("startedAt"),
-    exercises = j.objects("exercises").map(::workExercise),
-    cursor = j.optJSONObject("cursor")?.let { Cursor(it.getInt("ex"), it.getInt("set")) },
-    phase = Phase.valueOf(j.getString("phase")),
-    setStartedAt = if (j.isNull("setStartedAt")) null else j.getLong("setStartedAt"),
-    draft = j.optJSONObject("draft")?.let(::workSet),
-    restEndsAt = if (j.isNull("restEndsAt")) null else j.getLong("restEndsAt"),
-    restSeconds = j.optInt("restSeconds"),
-    countReps = j.optBoolean("countReps", true),
-    hidden = j.optBoolean("hidden"),
-)
-
-private fun WorkExercise.json() = JSONObject()
-    .put("templateId", templateId)
-    .put("title", title)
-    .put("kind", kind.name)
-    .putOpt("rest", restSeconds)
-    .putOpt("superset", supersetId)
-    .putOpt("notes", notes)
-    .put("sets", JSONArray(sets.map { it.json() }))
-    .put("last", JSONArray(last.map { it.json() }))
-    .put("skipped", skipped)
-
-private fun workExercise(j: JSONObject) = WorkExercise(
-    templateId = j.getString("templateId"),
-    title = j.getString("title"),
-    kind = Kind.valueOf(j.getString("kind")),
-    restSeconds = j.int("rest"),
-    supersetId = j.int("superset"),
-    notes = j.text("notes"),
-    sets = j.objects("sets").map(::workSet),
-    last = j.objects("last").map(::workSet),
-    skipped = j.optBoolean("skipped"),
-)
-
-private fun WorkSet.json() = JSONObject()
-    .put("type", type)
-    .putOpt("weight", weightKg)
-    .putOpt("reps", reps)
-    .putOpt("seconds", seconds)
-    .putOpt("range", repRange)
-    .put("done", done)
-    .putOpt("counted", counted)
-
-private fun workSet(j: JSONObject) = WorkSet(
-    type = j.optString("type", "normal"),
-    weightKg = j.number("weight"),
-    reps = j.int("reps"),
-    seconds = j.int("seconds"),
-    repRange = j.text("range"),
-    done = j.optBoolean("done"),
-    counted = j.int("counted"),
-)
+fun Workout.toggleSkip(i: Int) = withExercise(i) { it.copy(skipped = !it.skipped) }.fixCursor()

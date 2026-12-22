@@ -53,7 +53,6 @@ fun FinishScreen(app: HevyRepsApp, onResume: () -> Unit, onHome: () -> Unit) {
     }
 
     Confirm("Discard workout?", discarding, onDismiss = { discarding = false }) {
-        discarding = false
         app.workouts.discard()
         onHome()
     }
@@ -71,10 +70,7 @@ fun FinishScreen(app: HevyRepsApp, onResume: () -> Unit, onHome: () -> Unit) {
     ) {
         item { Title(w.title) }
         item {
-            Text(
-                clock((now - w.startedAt) / 1000),
-                style = MaterialTheme.typography.displaySmall,
-            )
+            Text(clock((now - w.startedAt) / 1000), style = MaterialTheme.typography.displaySmall)
         }
         item { Note("${count(w.doneSets, "set")} · ${units.format(w.volumeKg)}") }
         if (w.counted.isNotEmpty()) {

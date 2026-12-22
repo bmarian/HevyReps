@@ -1,7 +1,5 @@
 package bmarian.hevyreps.presentation
 
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
@@ -10,30 +8,26 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
 import androidx.wear.compose.material3.Button
 import androidx.wear.compose.material3.ButtonDefaults
 import androidx.wear.compose.material3.EdgeButton
-import androidx.wear.compose.material3.FilledTonalIconButton
 import androidx.wear.compose.material3.Icon
-import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.Text
 import bmarian.hevyreps.HevyRepsApp
 import bmarian.hevyreps.workout.Cursor
 import bmarian.hevyreps.workout.Kind
+import bmarian.hevyreps.workout.WorkSet
 import bmarian.hevyreps.workout.addSet
 import bmarian.hevyreps.workout.fixCursor
 import bmarian.hevyreps.workout.focus
 import bmarian.hevyreps.workout.removeSet
 import bmarian.hevyreps.workout.toggleSkip
 import bmarian.hevyreps.workout.withSet
-import kotlin.math.roundToInt
 
 @Composable
 fun ExerciseScreen(app: HevyRepsApp, i: Int, onSet: (Cursor) -> Unit, onBack: () -> Unit) {
@@ -98,7 +92,6 @@ fun SetScreen(app: HevyRepsApp, c: Cursor, onPick: (String, Cursor) -> Unit, onB
     val units = remember { Units(app.settings.weightUnit) }
     var removing by remember { mutableStateOf(false) }
     Confirm("Remove set?", removing, onDismiss = { removing = false }) {
-        removing = false
         app.workouts.update { it.removeSet(c) }
         onBack()
     }
@@ -106,7 +99,7 @@ fun SetScreen(app: HevyRepsApp, c: Cursor, onPick: (String, Cursor) -> Unit, onB
         item { Title("Set ${c.set + 1}") }
         if (e.kind.weight) item { Item("Weight", units.format(s.weightKg)) { onPick("weight", c) } }
         if (e.kind.reps) item { Item("Reps", s.repText) { onPick("reps", c) } }
-        if (e.kind.timed) item { Item("Time", clock((s.seconds ?: 0).toLong())) { onPick("seconds", c) } }
+        if (e.kind.timed) item { Item("Time", clock(s.seconds)) { onPick("seconds", c) } }
         item { Item("Type", typeName(s.type)) { app.workouts.update { it.withSet(c, s.copy(type = nextType(s.type))) } } }
         item {
             Toggle("Done", s.done) { on ->
@@ -126,43 +119,30 @@ fun PickScreen(app: HevyRepsApp, field: String, c: Cursor, onBack: () -> Unit) {
         return
     }
     val units = remember { Units(app.settings.weightUnit) }
+    fun save(new: WorkSet) = app.workouts.update { if (field == "draft") it.copy(draft = new) else it.withSet(c, new) }
+
     when (field) {
-        "reps" -> NumberPicker(set.targetReps ?: 0, 1, 200, { "$it" }, "reps", onBack) { v ->
-            app.workouts.update { it.withSet(c, set.copy(reps = v)) }
-        }
-        "seconds" -> NumberPicker(set.seconds ?: 0, 5, 3600, { clock(it.toLong()) }, "", onBack) { v ->
-            app.workouts.update { it.withSet(c, set.copy(seconds = v)) }
-        }
-        else -> NumberPicker(
-            ((set.weightKg?.let(units::show) ?: 0.0) * 100).roundToInt(),
-            (units.step * 100).roundToInt(),
-            100_000,
-            { number(it / 100.0) },
-            units.label,
-            onBack,
-        ) { v ->
-            val kg = units.kg(v / 100.0)
-            app.workouts.update {
-                if (field == "draft") it.copy(draft = it.draft?.copy(weightKg = kg)) else it.withSet(c, set.copy(weightKg = kg))
-            }
+        "reps" -> NumberPicker(set.targetReps ?: 0, 1.0, "reps", ::number, onBack) { save(set.copy(reps = it.toInt())) }
+        "seconds" -> NumberPicker(set.seconds ?: 0, 5.0, "", { clock(it.toLong()) }, onBack) { save(set.copy(seconds = it.toInt())) }
+        else -> NumberPicker(units.show(set.weightKg ?: 0.0), units.step, units.label, ::number, onBack) {
+            save(set.copy(weightKg = units.kg(it)))
         }
     }
 }
 
 @Composable
 private fun NumberPicker(
-    initial: Int,
-    step: Int,
-    max: Int,
-    show: (Int) -> String,
+    initial: Number,
+    step: Double,
     unit: String,
+    format: (Double) -> String,
     onDone: () -> Unit,
-    onChange: (Int) -> Unit,
+    onChange: (Double) -> Unit,
 ) {
-    var value by remember { mutableIntStateOf(initial) }
+    var value by remember { mutableDoubleStateOf(initial.toDouble()) }
 
     fun change(by: Int) {
-        value = (value + by * step).coerceIn(0, max)
+        value = (value + by * step).coerceAtLeast(0.0)
         onChange(value)
     }
 
@@ -175,11 +155,7 @@ private fun NumberPicker(
             }
         },
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            FilledTonalIconButton(onClick = { change(-1) }) { Icon(Icons.Filled.Minus, contentDescription = "Less") }
-            Text(show(value), style = MaterialTheme.typography.displayMedium)
-            FilledTonalIconButton(onClick = { change(1) }) { Icon(Icons.Filled.Add, contentDescription = "More") }
-        }
+        MinusPlus(format(value), ::change)
         if (unit.isNotEmpty()) Caption(unit)
     }
 }

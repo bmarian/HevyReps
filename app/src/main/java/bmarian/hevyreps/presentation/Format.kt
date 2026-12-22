@@ -26,14 +26,16 @@ val Icons.Filled.Minus by lazy {
     }
 }
 
+private const val LB_PER_KG = 2.20462262
+
 class Units(unit: String) {
     private val lb = unit == "lbs"
     val label = if (lb) "lb" else "kg"
     val step = if (lb) 5.0 else 1.0
 
-    fun show(kg: Double) = if (lb) kg * 2.20462262 else kg
+    fun show(kg: Double) = if (lb) kg * LB_PER_KG else kg
 
-    fun kg(value: Double) = if (lb) value / 2.20462262 else value
+    fun kg(value: Double) = if (lb) value / LB_PER_KG else value
 
     fun format(kg: Double?) = "${kg?.let { number(show(it)) } ?: "–"} $label"
 }
@@ -47,6 +49,8 @@ fun clock(seconds: Long): String {
     return if (s >= 3600) "%d:%02d:%02d".format(s / 3600, s / 60 % 60, s % 60) else "%d:%02d".format(s / 60, s % 60)
 }
 
+fun clock(seconds: Int?) = clock((seconds ?: 0).toLong())
+
 fun WorkSet.summary(kind: Kind, units: Units): String {
     val weight = units.format(weightKg)
     val reps = "× $repText"
@@ -56,8 +60,8 @@ fun WorkSet.summary(kind: Kind, units: Units): String {
         Kind.REPS -> reps
         Kind.ADDED_WEIGHT -> if (loaded) "+$weight $reps" else reps
         Kind.ASSISTED -> if (loaded) "−$weight $reps" else reps
-        Kind.DURATION -> clock((seconds ?: 0).toLong())
-        Kind.WEIGHT_DURATION -> "$weight · ${clock((seconds ?: 0).toLong())}"
+        Kind.DURATION -> clock(seconds)
+        Kind.WEIGHT_DURATION -> "$weight · ${clock(seconds)}"
         Kind.OTHER -> "Not supported"
     }
 }

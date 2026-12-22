@@ -65,7 +65,7 @@ class WorkoutService : Service() {
         restEnds = ends
         if (ranOut) return
         alarms.cancel(onRestOver)
-        // delay() stands still while the watch sleeps
+        // Coroutine delays pause while the watch sleeps
         if (ends != null) alarms.setExact(AlarmManager.RTC_WAKEUP, ends, "rest", onRestOver, null)
     }
 
