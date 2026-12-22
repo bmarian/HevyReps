@@ -17,28 +17,18 @@ private val FILE_TIME = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss", Locale.US
 class SetStorage(context: Context) {
     private val dir = File(context.getExternalFilesDir(null), "sets")
 
-    fun savedCount() = dir.walk().count { it.extension == "csv" }
-
-    fun save(
-        exercise: Exercise,
-        labels: List<String>,
-        actualReps: Int,
-        estimate: RepCounter.Result,
-        recording: Recording,
-        startedAt: Instant,
-        countShown: Boolean,
-    ) {
-        val folder = File(dir, exercise.id).apply { mkdirs() }
+    fun save(exercise: String, user: String?, reps: Int, counted: RepCounter.Result, recording: Recording, startedAt: Instant) {
+        val id = exercise.lowercase(Locale.ROOT).replace(Regex("[^\\p{L}\\p{Nd}]+"), "_").trim('_')
+        val folder = File(dir, id).apply { mkdirs() }
         val stamp = FILE_TIME.format(startedAt.atZone(ZoneId.systemDefault()))
-        File(folder, "${stamp}_${exercise.id}_${actualReps}reps.csv").bufferedWriter().use { out ->
-            out.appendLine("# exercise=${exercise.id}")
-            out.appendLine("# exercise_name=${exercise.name}")
-            out.appendLine("# labels=${labels.joinToString(";")}")
-            out.appendLine("# actual_reps=$actualReps")
-            out.appendLine("# estimated_reps=${estimate.reps}")
-            out.appendLine("# estimate_source=${estimate.source}")
-            out.appendLine("# estimate_period_sec=${"%.2f".format(Locale.US, estimate.periodSec)}")
-            out.appendLine("# count_shown=$countShown")
+        File(folder, "${stamp}_${id}_${reps}reps.csv").bufferedWriter().use { out ->
+            out.appendLine("# exercise=$id")
+            out.appendLine("# exercise_name=$exercise")
+            out.appendLine("# labels=${user.orEmpty()}")
+            out.appendLine("# actual_reps=$reps")
+            out.appendLine("# estimated_reps=${counted.reps}")
+            out.appendLine("# estimate_source=${counted.source}")
+            out.appendLine("# estimate_period_sec=${"%.2f".format(Locale.US, counted.periodSec)}")
             out.appendLine("# started_at=${startedAt.truncatedTo(ChronoUnit.SECONDS)}")
             out.appendLine("# device=${Build.MANUFACTURER} ${Build.MODEL}")
             out.appendLine("# accel_hz=${"%.1f".format(Locale.US, recording.accel.rateHz)}")

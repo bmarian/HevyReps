@@ -6,8 +6,5 @@
         <item name="postSplashScreenTheme">@style/MainActivityTheme</item>
     </style>
 
-    <!-- A swipe mid-set shouldn't close the app -->
-    <style name="MainActivityTheme" parent="@android:style/Theme.DeviceDefault">
-        <item name="android:windowSwipeToDismiss">false</item>
-    </style>
+    <style name="MainActivityTheme" parent="@android:style/Theme.DeviceDefault" />
 </resources>

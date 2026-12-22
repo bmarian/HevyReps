@@ -10,25 +10,21 @@ import androidx.wear.phone.interactions.authentication.OAuthRequest
 import androidx.wear.phone.interactions.authentication.OAuthResponse
 import androidx.wear.phone.interactions.authentication.RemoteAuthClient
 import java.io.File
-import java.net.HttpURLConnection
-import java.net.URL
 import java.security.SecureRandom
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.withContext
 import org.json.JSONObject
-
-class HevyException(message: String, val status: Int = 0) : Exception(message)
 
 class HevyAuth(private val context: Context) {
     private val file = File(context.noBackupFilesDir, "hevy_tokens.json")
     private val lock = Mutex()
 
-    val username: String? get() = load()?.optString("username")?.ifEmpty { null }
+    val signedIn get() = file.exists()
+
+    val username: String? get() = load()?.text("username")
 
     suspend fun connect() {
         val state = randomState()
@@ -40,25 +36,25 @@ class HevyAuth(private val context: Context) {
                 .setCodeChallenge(CodeChallenge(verifier))
                 .build()
         )
-        if (url.getQueryParameter("state") != state) throw HevyException("Sign-in didn't match")
+        if (url.getQueryParameter("state") != state) throw HevyException("Sign-in failed")
         url.getQueryParameter("error")?.let {
-            throw HevyException(if (it == "access_denied") "Access denied" else "Sign-in failed: $it")
+            throw HevyException(if (it == "access_denied") "Access denied" else "Sign-in failed")
         }
-        val code = url.getQueryParameter("code") ?: throw HevyException("No code from Hevy")
+        val code = url.getQueryParameter("code") ?: throw HevyException("Sign-in failed")
         val body = JSONObject().put("code", code).put("code_verifier", verifier.value)
-        lock.withLock { save(post("/oauth/token", body)) }
+        lock.withLock { save(http("$SERVER/oauth/token", body)) }
     }
 
-    suspend fun accessToken(): String? = lock.withLock {
-        val tokens = load() ?: return null
+    suspend fun accessToken(): String = lock.withLock {
+        val tokens = load() ?: throw HevyException("Signed out", 401)
         if (System.currentTimeMillis() < tokens.getLong("expires_at") - 60_000) {
             return tokens.getString("access_token")
         }
         val fresh = try {
-            post("/oauth/refresh", JSONObject().put("refresh_token", tokens.getString("refresh_token")))
+            http("$SERVER/oauth/refresh", JSONObject().put("refresh_token", tokens.getString("refresh_token")))
         } catch (e: HevyException) {
             if (e.status in 400..499) file.delete()
-            throw e
+            throw HevyException(e.message.orEmpty(), if (e.status in 400..499) 401 else e.status)
         }
         save(fresh.put("username", tokens.optString("username")).put("user_id", tokens.optString("user_id")))
         fresh.getString("access_token")
@@ -90,26 +86,8 @@ class HevyAuth(private val context: Context) {
     }
 
     private fun authError(code: Int) = HevyException(
-        if (code == RemoteAuthClient.ERROR_PHONE_UNAVAILABLE) "Phone not connected" else "Sign-in failed ($code)"
+        if (code == RemoteAuthClient.ERROR_PHONE_UNAVAILABLE) "Phone not reachable" else "Sign-in failed"
     )
-
-    private suspend fun post(path: String, body: JSONObject): JSONObject = withContext(Dispatchers.IO) {
-        val conn = URL(SERVER + path).openConnection() as HttpURLConnection
-        try {
-            conn.connectTimeout = 15_000
-            conn.readTimeout = 15_000
-            conn.doOutput = true
-            conn.setRequestProperty("Content-Type", "application/json")
-            conn.outputStream.use { it.write(body.toString().toByteArray()) }
-            val status = conn.responseCode
-            val text = (if (status < 400) conn.inputStream else conn.errorStream)
-                ?.bufferedReader()?.use { it.readText() }.orEmpty()
-            if (status != 200) throw HevyException("Hevy said no ($status)", status)
-            JSONObject(text)
-        } finally {
-            conn.disconnect()
-        }
-    }
 
     private fun load() = if (file.exists()) JSONObject(file.readText()) else null
 

@@ -1,6 +1,6 @@
 [versions]
-wearInput = "1.1.0"
 wearPhoneInteractions = "1.1.1"
+wearOngoing = "1.0.0"
 agp = "9.5.3"
 kotlin = "2.2.10"
 composeBom = "2024.09.00"
@@ -12,8 +12,10 @@ activityCompose = "1.13.0"
 coreSplashscreen = "1.2.0"
 
 [libraries]
-wear-input = { group = "androidx.wear", name = "wear-input", version.ref = "wearInput" }
 wear-phone-interactions = { group = "androidx.wear", name = "wear-phone-interactions", version.ref = "wearPhoneInteractions" }
+wear-ongoing = { group = "androidx.wear", name = "wear-ongoing", version.ref = "wearOngoing" }
+compose-navigation = { group = "androidx.wear.compose", name = "compose-navigation", version.ref = "composeMaterial3" }
+material-icons-core = { group = "androidx.compose.material", name = "material-icons-core" }
 compose-bom = { group = "androidx.compose", name = "compose-bom", version.ref = "composeBom" }
 ui = { group = "androidx.compose.ui", name = "ui" }
 ui-graphics = { group = "androidx.compose.ui", name = "ui-graphics" }
