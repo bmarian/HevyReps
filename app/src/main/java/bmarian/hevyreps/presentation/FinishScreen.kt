@@ -27,7 +27,7 @@ fun FinishScreen(app: HevyRepsApp, onResume: () -> Unit, onHome: () -> Unit) {
     val w = app.workouts.current.collectAsState().value
     var save by remember { mutableStateOf(Save.NOT_YET) }
     var discarding by remember { mutableStateOf(false) }
-    val units = remember { Units(app.settings.weightUnit) }
+    val units = remember { Units(app.settings) }
     val now = rememberNow().value
     val scope = rememberCoroutineScope()
 

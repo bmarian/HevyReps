@@ -44,8 +44,10 @@ import androidx.wear.compose.material3.TimeText
 import androidx.wear.compose.material3.timeTextCurvedText
 import bmarian.hevyreps.HevyRepsApp
 import bmarian.hevyreps.reps.RepCounter
+import bmarian.hevyreps.reps.StepCounter
 import bmarian.hevyreps.workout.Cursor
 import bmarian.hevyreps.workout.Kind
+import bmarian.hevyreps.workout.Measured
 import bmarian.hevyreps.workout.Phase
 import bmarian.hevyreps.workout.Workout
 import bmarian.hevyreps.workout.addSet
@@ -53,6 +55,7 @@ import bmarian.hevyreps.workout.endRest
 import bmarian.hevyreps.workout.log
 import java.time.Instant
 import kotlin.math.ceil
+import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -71,9 +74,9 @@ fun WorkoutScreen(
         LaunchedEffect(Unit) { onLeave() }
         return
     }
-    val units = remember { Units(app.settings.weightUnit) }
+    val units = remember { Units(app.settings) }
     when (w.phase) {
-        Phase.LIFTING -> Lifting(app, w)
+        Phase.LIFTING -> Lifting(app, w, units)
         Phase.LOGGING -> LogSet(app, w, units, onPick, onFinish)
         else -> Pages(app, w, units, onExercise, onPick, onFinish, onLeave)
     }
@@ -162,6 +165,10 @@ private fun Ready(app: HevyRepsApp, w: Workout, units: Units, onPick: (String, C
         Row(Modifier.padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             if (ex.kind.weight) ValueButton(set.weightKg?.let { number(units.show(it)) } ?: "–", units.label) { onPick("weight", c) }
             if (ex.kind.reps) ValueButton(set.repText, "reps") { onPick("reps", c) }
+            if (ex.kind.distance) {
+                val value = set.meters?.let { number(units.showDistance(it, ex.kind)) } ?: "–"
+                ValueButton(value, units.distanceLabel(ex.kind)) { onPick("meters", c) }
+            }
             if (ex.kind.timed) ValueButton(clock(set.seconds), "") { onPick("seconds", c) }
         }
         ex.last.getOrNull(c.set)?.let { Caption("Last: ${it.summary(ex.kind, units)}") }
@@ -205,7 +212,7 @@ private fun Rest(app: HevyRepsApp, w: Workout, units: Units) {
 }
 
 @Composable
-private fun Lifting(app: HevyRepsApp, w: Workout) {
+private fun Lifting(app: HevyRepsApp, w: Workout, units: Units) {
     val c = w.cursor ?: return
     val ex = w.exercises[c.ex]
     val set = ex.sets[c.set]
@@ -213,21 +220,37 @@ private fun Lifting(app: HevyRepsApp, w: Workout) {
     val start = w.setStartedAt ?: System.currentTimeMillis()
     val elapsed = (rememberNow().value - start) / 1000
     val recorder = app.recorder
-    var reps by remember { mutableIntStateOf(0) }
+    var sides by remember { mutableStateOf(listOf(0)) }
+    var meters by remember { mutableIntStateOf(0) }
     var stopping by remember { mutableStateOf(false) }
     var cancelling by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
     KeepScreenOn()
     DisposableEffect(Unit) {
-        recorder.start()
+        if (ex.kind.reps || ex.kind.distance) recorder.start()
         onDispose { recorder.stop() }
     }
     LaunchedEffect(counting) {
         while (counting) {
             delay(1000)
-            val counted = withContext(Dispatchers.Default) { RepCounter.count(recorder.snapshot()).reps }
-            reps = maxOf(reps, counted) // a recount can drop a rep
+            val counted = withContext(Dispatchers.Default) { RepCounter.count(recorder.snapshot(), ex.perSide).sides }
+            // a recount can drop a rep
+            if (counted.size >= sides.size) sides = counted.mapIndexed { i, n -> maxOf(n, sides.getOrElse(i) { 0 }) }
+        }
+    }
+
+    fun walked(steps: Int): Int {
+        val seconds = (System.currentTimeMillis() - start) / 1000.0
+        val stride = app.settings.stride(ex.templateId) ?: if (steps > 2.2 * seconds) 1.0 else 0.7
+        val round = if (ex.kind == Kind.CARRY) 5 else 10
+        return (steps * stride / round).roundToInt() * round
+    }
+    LaunchedEffect(ex.kind.distance) {
+        while (ex.kind.distance) {
+            delay(2000)
+            val steps = withContext(Dispatchers.Default) { StepCounter.count(recorder.snapshot().accel) }
+            meters = maxOf(meters, walked(steps))
         }
     }
 
@@ -236,12 +259,17 @@ private fun Lifting(app: HevyRepsApp, w: Workout) {
         stopping = true
         val recording = recorder.stop()
         scope.launch {
-            val result = withContext(Dispatchers.Default) { RepCounter.count(recording) }
-            app.workouts.lastSet = recording to result
+            val result = if (!ex.kind.reps) RepCounter.Result.NONE
+            else withContext(Dispatchers.Default) { RepCounter.count(recording, ex.perSide) }
+            val steps = if (!ex.kind.distance) 0
+            else withContext(Dispatchers.Default) { StepCounter.count(recording.accel) }
+            val distance = walked(steps)
+            app.workouts.lastSet = Measured(recording, result, steps, distance)
             val seconds = ((System.currentTimeMillis() - start) / 1000).toInt()
             val draft = set.copy(
                 reps = if (counting) result.reps else set.targetReps,
                 seconds = if (ex.kind.timed) seconds else set.seconds,
+                meters = if (ex.kind.distance && distance > 0) distance else set.meters,
                 counted = if (counting) result.reps else null,
             )
             app.workouts.update { it.copy(phase = Phase.LOGGING, draft = draft) }
@@ -253,11 +281,17 @@ private fun Lifting(app: HevyRepsApp, w: Workout) {
         app.workouts.update { it.copy(phase = Phase.READY, setStartedAt = null) }
     }
 
-    val target = (if (ex.kind.timed) set.seconds else set.targetReps)?.takeIf { it > 0 }
+    val byDistance = ex.kind.distance && (set.meters ?: 0) > 0
+    val target = when {
+        byDistance -> set.meters
+        ex.kind.timed -> set.seconds
+        else -> set.targetReps
+    }?.takeIf { it > 0 }
     val progress = when {
         target == null -> null
+        byDistance -> meters.toFloat() / target
         ex.kind.timed -> elapsed.toFloat() / target
-        counting -> reps.toFloat() / target
+        counting -> sides.last().toFloat() / target
         else -> null
     }
     Panel(
@@ -267,13 +301,19 @@ private fun Lifting(app: HevyRepsApp, w: Workout) {
     ) {
         Caption(ex.title)
         when {
-            ex.kind.timed -> {
+            ex.kind.distance && meters > 0 -> {
+                Text(units.distance(meters, ex.kind), style = MaterialTheme.typography.displayLarge)
+                if (byDistance) Caption("of ${units.distance(target, ex.kind)}")
+            }
+            ex.kind.timed && !byDistance -> {
                 Text(clock(elapsed), style = MaterialTheme.typography.displayLarge)
                 target?.let { Caption("of ${clock(it)}") }
             }
             counting -> {
-                Text("$reps", style = MaterialTheme.typography.displayLarge.copy(fontSize = 64.sp))
-                if (target != null) Caption("of ${set.repText}")
+                Text("${sides.last()}", style = MaterialTheme.typography.displayLarge.copy(fontSize = 64.sp))
+                val of = if (target != null) "of ${set.repText}" else null
+                val side = if (sides.size > 1) "Side 2" else null
+                if (of != null || side != null) Caption(listOfNotNull(side, of).joinToString(" · "))
             }
             else -> Text(clock(elapsed), style = MaterialTheme.typography.displayMedium)
         }
@@ -291,8 +331,14 @@ private fun LogSet(app: HevyRepsApp, w: Workout, units: Units, onPick: (String, 
     fun change(by: Int) = app.workouts.update {
         val d = it.draft ?: return@update it
         it.copy(
-            draft = if (ex.kind.timed) d.copy(seconds = maxOf((d.seconds ?: 0) + by * 5, 0))
-            else d.copy(reps = maxOf((d.reps ?: 0) + by, 0))
+            draft = when {
+                ex.kind.distance -> {
+                    val value = units.showDistance(d.meters ?: 0, ex.kind) + by * units.distanceStep(ex.kind)
+                    d.copy(meters = units.meters(maxOf(value, 0.0), ex.kind))
+                }
+                ex.kind.timed -> d.copy(seconds = maxOf((d.seconds ?: 0) + by * 5, 0))
+                else -> d.copy(reps = maxOf((d.reps ?: 0) + by, 0))
+            }
         )
     }
 
@@ -300,12 +346,15 @@ private fun LogSet(app: HevyRepsApp, w: Workout, units: Units, onPick: (String, 
         val now = System.currentTimeMillis()
         val logged = w.log(draft, now, app.settings.rest)
         app.workouts.update { logged }
-        val sensors = app.workouts.lastSet
-        if (sensors != null && app.settings.saveSensorData && ex.kind.reps) {
-            val (recording, counted) = sensors
+        val measured = app.workouts.lastSet
+        val meters = draft.meters ?: 0
+        if (measured != null && ex.kind.distance && measured.steps >= 15 && meters != measured.meters) {
+            app.settings.learnStride(ex.templateId, meters.toDouble() / measured.steps)
+        }
+        if (measured != null && app.settings.saveSensorData && (ex.kind.reps || ex.kind == Kind.CARRY)) {
             val started = Instant.ofEpochMilli(w.setStartedAt ?: now)
             scope.launch(Dispatchers.IO) {
-                app.storage.save(ex.title, app.auth.username, draft.reps ?: 0, counted, recording, started)
+                app.storage.save(ex, draft, measured, app.auth.username, started)
             }
         }
         app.workouts.lastSet = null
@@ -327,9 +376,19 @@ private fun LogSet(app: HevyRepsApp, w: Workout, units: Units, onPick: (String, 
             }
         },
     ) {
-        MinusPlus(if (ex.kind.timed) clock(draft.seconds) else "${draft.reps ?: 0}", ::change)
-        if (!ex.kind.timed) Caption("reps")
-        if (ex.kind.weight) SmallButton(units.format(draft.weightKg)) { onPick("draft", c) }
+        val value = when {
+            ex.kind.distance -> number(units.showDistance(draft.meters ?: 0, ex.kind))
+            ex.kind.timed -> clock(draft.seconds)
+            else -> "${draft.reps ?: 0}"
+        }
+        MinusPlus(value, ::change)
+        if (ex.kind.distance) Caption(units.distanceLabel(ex.kind))
+        if (ex.kind.reps) {
+            val sides = app.workouts.lastSet?.reps?.sides.orEmpty()
+            Caption(if (!ex.perSide) "reps" else if (sides.size > 1) "per side · ${sides.joinToString(" + ")}" else "per side")
+        }
+        if (ex.kind.weight) SmallButton(units.format(draft.weightKg)) { onPick("draft-weight", c) }
+        if (ex.kind.distance && ex.kind.timed) SmallButton(clock(draft.seconds)) { onPick("draft-seconds", c) }
     }
 }
 

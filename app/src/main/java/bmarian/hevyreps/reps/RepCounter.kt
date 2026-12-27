@@ -30,36 +30,86 @@ object RepCounter {
     private val EXTEND_SIZE = 0.5..2.0
     private const val PHASES = 8
     private const val EDGE = 0.4
+    private const val MIN_RUN = 3
+    private const val SAME_PERIOD = 1.25
+    private const val SAME_SIZE = 2.0
+    private const val SIDE_PERIOD = 1.5
+    private const val SIDE_SIZE = 0.35
 
-    data class Result(val reps: Int, val periodSec: Double, val source: String) {
+    data class Result(val reps: Int, val periodSec: Double, val source: String, val sides: List<Int> = listOf(reps)) {
         companion object {
             val NONE = Result(0, 0.0, "none")
         }
     }
+
+    private class Run(val first: Int, val end: Int, val reps: Int, val period: Int, val gyro: Double, val accel: Double)
 
     private class Stretch(val start: Int, val period: Int)
 
     // How well the template fits at each position, and how big the movement is next to it
     private class Match(val score: DoubleArray, val size: DoubleArray)
 
-    fun count(recording: Recording): Result {
-        val smoothed = clean(recording) ?: return Result.NONE
-        val stretch = periodicStretch(removeDrift(smoothed, DRIFT)) ?: return Result.NONE
+    fun count(recording: Recording, perSide: Boolean = false): Result {
+        val runs = clean(recording)?.let { findRuns(it) }.orEmpty()
+        val main = runs.maxByOrNull { it.reps } ?: return Result.NONE
+        val reps = runs.filter { it === main || if (perSide) otherSide(it, main) else sameSet(it, main) }.map { it.reps }
+        val sides = if (perSide) splitSides(reps) else listOf(reps.sum())
+        return Result(repsPerSide(sides), main.period.toDouble() / FS, "template", sides)
+    }
+
+    // The best run, then the same again in what's left before and after it, in order of time
+    private fun findRuns(smoothed: List<DoubleArray>, offset: Int = 0, extra: Boolean = false): List<Run> {
+        val run = findRun(smoothed, offset) ?: return emptyList()
+        if (run.reps < MIN_RUN) return if (extra) emptyList() else listOf(run)
+        val before = smoothed.map { it.copyOfRange(0, run.first - offset) }
+        val after = smoothed.map { it.copyOfRange(run.end - offset, it.size) }
+        return findRuns(before, offset, true) + run + findRuns(after, run.end, true)
+    }
+
+    private fun findRun(smoothed: List<DoubleArray>, offset: Int): Run? {
+        if (smoothed[0].size < WINDOW) return null
+        val stretch = periodicStretch(removeDrift(smoothed, DRIFT)) ?: return null
         val period = stretch.period
         // Drift over one period keeps setup movement out of the first and last reps
         val axes = removeDrift(smoothed, period)
         val weights = axisWeights(axes, stretch)
-        if (weights.all { it == 0.0 }) return Result.NONE
+        if (weights.all { it == 0.0 }) return null
 
         // Reps cut off by the start or stop count if most of the rep is there
         val edge = (EDGE * period).toInt()
-        val counts = phaseTemplates(axes, weights, stretch).map { template ->
+        val found = phaseTemplates(axes, weights, stretch).map { template ->
             val match = match(axes, template, weights, edge)
-            extend(chain(pick(match, period), period), match, period).size
-        }.sortedDescending()
+            extend(chain(pick(match, period), period), match, period)
+        }.sortedByDescending { it.size }
         // Second highest, so one odd template can't raise the count
-        return Result(counts[min(1, counts.lastIndex)], period.toDouble() / FS, "template")
+        val reps = found[min(1, found.lastIndex)].ifEmpty { return null }
+        val first = max(0, reps.first() - edge)
+        val end = min(axes[0].size, reps.last() - edge + period)
+        fun size(k: IntRange) = sqrt(k.sumOf { a -> (first until end).sumOf { axes[a][it] * axes[a][it] } } / (end - first))
+        return Run(offset + first, offset + end, reps.size, period, size(0..2), size(3..5))
     }
+
+    // The rest of a set that was paused for a moment
+    private fun sameSet(run: Run, main: Run): Boolean {
+        val gap = if (run.first < main.first) main.first - run.end else run.first - main.end
+        return near(run.period.toDouble() / main.period, SAME_PERIOD) && gap < main.period &&
+            near(run.gyro / (main.gyro + 1e-12), SAME_SIZE) && near(run.accel / (main.accel + 1e-12), SAME_SIZE)
+    }
+
+    private fun otherSide(run: Run, main: Run) = near(run.period.toDouble() / main.period, SIDE_PERIOD) &&
+        (run.gyro >= SIDE_SIZE * main.gyro || run.accel >= SIDE_SIZE * main.accel)
+
+    private fun near(ratio: Double, limit: Double) = ratio > 1 / limit && ratio < limit
+
+    // Both sides do about the same reps, so the switch is where the runs balance best
+    private fun splitSides(reps: List<Int>): List<Int> {
+        val cut = (1..reps.size).minBy { abs(reps.take(it).sum() - reps.drop(it).sum()) }
+        return listOf(reps.take(cut).sum(), reps.drop(cut).sum()).filter { it > 0 }
+    }
+
+    // A side the watch can't see counts far too few
+    private fun repsPerSide(sides: List<Int>) =
+        if (sides.size == 2 && 2 * sides.min() >= sides.max()) (sides.sum() + 1) / 2 else sides.max()
 
     // Gyro xyz and accel xyz, smoothed, on one 50 Hz grid
     private fun clean(recording: Recording): List<DoubleArray>? {
@@ -126,12 +176,6 @@ object RepCounter {
         val part = centered(axes[it].copyOfRange(stretch.start, stretch.start + WINDOW))
         val r = autocorrelation(part, stretch.period) / (autocorrelation(part, 0) + 1e-12)
         max(0.0, r) * max(0.0, r)
-    }
-
-    private fun autocorrelation(x: DoubleArray, lag: Int): Double {
-        var sum = 0.0
-        for (i in 0 until x.size - lag) sum += x[i] * x[i + lag]
-        return sum / (x.size - lag)
     }
 
     // Normalized cross-correlation; the template may hang over both ends by edge samples
@@ -283,22 +327,6 @@ object RepCounter {
 
     private fun average(reps: List<List<DoubleArray>>) = reps[0].indices.map { k ->
         DoubleArray(reps[0][k].size) { i -> reps.sumOf { it[k][i] } / reps.size }
-    }
-
-    private fun smooth(x: DoubleArray, window: Int): DoubleArray {
-        val half = window / 2
-        val sums = DoubleArray(x.size + 1)
-        for (i in x.indices) sums[i + 1] = sums[i] + x[i]
-        return DoubleArray(x.size) {
-            val lo = max(0, it - half)
-            val hi = min(x.size, it + half + 1)
-            (sums[hi] - sums[lo]) / (hi - lo)
-        }
-    }
-
-    private fun centered(x: DoubleArray): DoubleArray {
-        val mean = x.average()
-        return DoubleArray(x.size) { x[it] - mean }
     }
 
     private fun median(x: List<Double>): Double {

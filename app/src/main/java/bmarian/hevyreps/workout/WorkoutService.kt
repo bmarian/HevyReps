@@ -31,9 +31,10 @@ import kotlinx.coroutines.launch
 class WorkoutService : Service() {
     private val scope = MainScope()
     private var watching: Job? = null
-    private var restEnds: Long? = null
+    private var buzzAt: Long? = null
+    private var resting = false
     private val alarms by lazy { getSystemService(AlarmManager::class.java) }
-    private val onRestOver = AlarmManager.OnAlarmListener { restOver() }
+    private val onTimeUp = AlarmManager.OnAlarmListener { timeUp() }
 
     override fun onBind(intent: Intent?) = null
 
@@ -46,7 +47,7 @@ class WorkoutService : Service() {
         ServiceCompat.startForeground(this, ONGOING_ID, ongoing(workout), ServiceInfo.FOREGROUND_SERVICE_TYPE_HEALTH)
         if (watching == null) {
             watching = scope.launch {
-                app.workouts.current.collect { if (it == null) stopSelf() else watchRest(it) }
+                app.workouts.current.collect { if (it == null) stopSelf() else watchTime(it) }
             }
         }
         return START_STICKY
@@ -54,25 +55,27 @@ class WorkoutService : Service() {
 
     override fun onDestroy() {
         scope.cancel()
-        alarms.cancel(onRestOver)
+        alarms.cancel(onTimeUp)
         super.onDestroy()
     }
 
-    private fun watchRest(workout: Workout) {
-        val ends = workout.restEndsAt.takeIf { workout.phase == Phase.REST }
-        if (ends == restEnds) return
-        val ranOut = ends == null && System.currentTimeMillis() >= (restEnds ?: Long.MAX_VALUE)
-        restEnds = ends
+    private fun watchTime(workout: Workout) {
+        val at = workout.buzzAt
+        if (at == buzzAt) return
+        val ranOut = at == null && System.currentTimeMillis() >= (buzzAt ?: Long.MAX_VALUE)
+        buzzAt = at
         if (ranOut) return
-        alarms.cancel(onRestOver)
+        resting = workout.phase == Phase.REST
+        alarms.cancel(onTimeUp)
         // Coroutine delays pause while the watch sleeps
-        if (ends != null) alarms.setExact(AlarmManager.RTC_WAKEUP, ends, "rest", onRestOver, null)
+        if (at != null) alarms.setExact(AlarmManager.RTC_WAKEUP, at, "time up", onTimeUp, null)
     }
 
-    private fun restOver() {
+    private fun timeUp() {
         val alarm = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM).build()
         getSystemService(Vibrator::class.java)
             ?.vibrate(VibrationEffect.createWaveform(longArrayOf(0, 400, 200, 400, 200, 400), -1), alarm)
+        if (!resting) return
         app.workouts.update { it.endRest() }
         if (!MainActivity.visible) app.workouts.current.value?.let(::notifyRestOver)
     }

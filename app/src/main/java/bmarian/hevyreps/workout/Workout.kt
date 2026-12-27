@@ -1,13 +1,20 @@
 package bmarian.hevyreps.workout
 
-enum class Kind(val weight: Boolean, val reps: Boolean, val timed: Boolean) {
-    WEIGHT_REPS(true, true, false),
-    REPS(false, true, false),
-    ADDED_WEIGHT(true, true, false),
-    ASSISTED(true, true, false),
-    DURATION(false, false, true),
-    WEIGHT_DURATION(true, false, true),
-    OTHER(false, false, false);
+enum class Kind(
+    val weight: Boolean = false,
+    val reps: Boolean = false,
+    val timed: Boolean = false,
+    val distance: Boolean = false,
+) {
+    WEIGHT_REPS(weight = true, reps = true),
+    REPS(reps = true),
+    ADDED_WEIGHT(weight = true, reps = true),
+    ASSISTED(weight = true, reps = true),
+    DURATION(timed = true),
+    WEIGHT_DURATION(weight = true, timed = true),
+    DISTANCE(timed = true, distance = true),
+    CARRY(weight = true, distance = true),
+    OTHER;
 
     companion object {
         fun of(type: String?) = when (type) {
@@ -18,6 +25,8 @@ enum class Kind(val weight: Boolean, val reps: Boolean, val timed: Boolean) {
             "bodyweight_assisted_reps" -> ASSISTED
             "duration" -> DURATION
             "weight_duration" -> WEIGHT_DURATION
+            "distance_duration" -> DISTANCE
+            "short_distance_weight" -> CARRY
             else -> OTHER
         }
     }
@@ -28,6 +37,7 @@ data class WorkSet(
     val weightKg: Double? = null,
     val reps: Int? = null,
     val seconds: Int? = null,
+    val meters: Int? = null,
     val repRange: String? = null,
     val done: Boolean = false,
     val counted: Int? = null,
@@ -46,6 +56,7 @@ data class WorkExercise(
     val sets: List<WorkSet>,
     val last: List<WorkSet> = emptyList(),
     val skipped: Boolean = false,
+    val perSide: Boolean = false,
 ) {
     val doneCount get() = sets.count { it.done }
     val open get() = !skipped && kind != Kind.OTHER && sets.any { !it.done }
@@ -73,6 +84,15 @@ data class Workout(
     val skippedSets get() = exercises.filter { !it.skipped && it.kind != Kind.OTHER }.sumOf { e -> e.sets.count { !it.done } }
     val volumeKg get() = exercises.filter { it.kind == Kind.WEIGHT_REPS || it.kind == Kind.ADDED_WEIGHT }
         .sumOf { e -> e.sets.filter { it.done }.sumOf { (it.weightKg ?: 0.0) * (it.reps ?: 0) } }
+    val buzzAt: Long? get() = when (phase) {
+        Phase.REST -> restEndsAt
+        Phase.LIFTING -> cursor?.let { c ->
+            val set = exercises[c.ex].sets[c.set]
+            val seconds = set.seconds.takeIf { exercises[c.ex].kind.timed && (set.meters ?: 0) == 0 } ?: 0
+            setStartedAt?.plus(seconds * 1000L).takeIf { seconds > 0 }
+        }
+        else -> null
+    }
     val counted get() = exercises.flatMap { it.sets }.filter { it.done && it.counted != null }
 }
 

@@ -11,6 +11,8 @@ import kotlinx.coroutines.flow.StateFlow
 import org.json.JSONException
 import org.json.JSONObject
 
+class Measured(val recording: Recording, val reps: RepCounter.Result, val steps: Int, val meters: Int)
+
 class Workouts(private val context: Context, private val api: HevyApi) {
     private val file = File(context.filesDir, "workout.json")
     private val waitingDir = File(context.filesDir, "waiting").apply { mkdirs() }
@@ -18,7 +20,7 @@ class Workouts(private val context: Context, private val api: HevyApi) {
 
     val current: StateFlow<Workout?> = state
 
-    var lastSet: Pair<Recording, RepCounter.Result>? = null
+    var lastSet: Measured? = null
 
     var showReady = false
 

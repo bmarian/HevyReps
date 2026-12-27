@@ -43,7 +43,7 @@ fun PlanScreen(app: HevyRepsApp, key: String, onStart: () -> Unit) {
         return
     }
     val context = LocalContext.current
-    val units = remember { Units(app.settings.weightUnit) }
+    val units = remember { Units(app.settings) }
     val scope = rememberCoroutineScope()
     val prepared = remember { scope.async { app.library.prepare(plan, repeat) } }
     var ready by remember { mutableStateOf<Workout?>(null) }

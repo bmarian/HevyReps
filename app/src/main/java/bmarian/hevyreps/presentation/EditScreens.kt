@@ -27,6 +27,7 @@ import bmarian.hevyreps.workout.fixCursor
 import bmarian.hevyreps.workout.focus
 import bmarian.hevyreps.workout.removeSet
 import bmarian.hevyreps.workout.toggleSkip
+import bmarian.hevyreps.workout.withExercise
 import bmarian.hevyreps.workout.withSet
 
 @Composable
@@ -37,7 +38,7 @@ fun ExerciseScreen(app: HevyRepsApp, i: Int, onSet: (Cursor) -> Unit, onBack: ()
         LaunchedEffect(Unit) { onBack() }
         return
     }
-    val units = remember { Units(app.settings.weightUnit) }
+    val units = remember { Units(app.settings) }
     val canFocus = e.open && w.cursor?.ex != i
     ListScreen(
         edgeButton = if (canFocus) {
@@ -73,6 +74,14 @@ fun ExerciseScreen(app: HevyRepsApp, i: Int, onSet: (Cursor) -> Unit, onBack: ()
                 label = { Text("${j + 1} · ${s.summary(e.kind, units)}") },
             )
         }
+        if (e.kind.reps) {
+            item {
+                Toggle("Per side", e.perSide) { on ->
+                    app.settings.setPerSide(e.templateId, on)
+                    app.workouts.update { it.withExercise(i) { e -> e.copy(perSide = on) } }
+                }
+            }
+        }
         if (e.kind != Kind.OTHER) {
             item { Item("Add set") { app.workouts.update { it.addSet(i) } } }
             item { Item(if (e.skipped) "Unskip" else "Skip") { app.workouts.update { it.toggleSkip(i) } } }
@@ -89,7 +98,7 @@ fun SetScreen(app: HevyRepsApp, c: Cursor, onPick: (String, Cursor) -> Unit, onB
         LaunchedEffect(Unit) { onBack() }
         return
     }
-    val units = remember { Units(app.settings.weightUnit) }
+    val units = remember { Units(app.settings) }
     var removing by remember { mutableStateOf(false) }
     Confirm("Remove set?", removing, onDismiss = { removing = false }) {
         app.workouts.update { it.removeSet(c) }
@@ -99,6 +108,7 @@ fun SetScreen(app: HevyRepsApp, c: Cursor, onPick: (String, Cursor) -> Unit, onB
         item { Title("Set ${c.set + 1}") }
         if (e.kind.weight) item { Item("Weight", units.format(s.weightKg)) { onPick("weight", c) } }
         if (e.kind.reps) item { Item("Reps", s.repText) { onPick("reps", c) } }
+        if (e.kind.distance) item { Item("Distance", units.distance(s.meters, e.kind)) { onPick("meters", c) } }
         if (e.kind.timed) item { Item("Time", clock(s.seconds)) { onPick("seconds", c) } }
         item { Item("Type", typeName(s.type)) { app.workouts.update { it.withSet(c, s.copy(type = nextType(s.type))) } } }
         item {
@@ -113,17 +123,22 @@ fun SetScreen(app: HevyRepsApp, c: Cursor, onPick: (String, Cursor) -> Unit, onB
 @Composable
 fun PickScreen(app: HevyRepsApp, field: String, c: Cursor, onBack: () -> Unit) {
     val w = app.workouts.current.collectAsState().value
-    val set = if (field == "draft") w?.draft else w?.exercises?.getOrNull(c.ex)?.sets?.getOrNull(c.set)
-    if (set == null) {
+    val kind = w?.exercises?.getOrNull(c.ex)?.kind
+    val draft = field.startsWith("draft-")
+    val set = if (draft) w?.draft else w?.exercises?.getOrNull(c.ex)?.sets?.getOrNull(c.set)
+    if (set == null || kind == null) {
         LaunchedEffect(Unit) { onBack() }
         return
     }
-    val units = remember { Units(app.settings.weightUnit) }
-    fun save(new: WorkSet) = app.workouts.update { if (field == "draft") it.copy(draft = new) else it.withSet(c, new) }
+    val units = remember { Units(app.settings) }
+    fun save(new: WorkSet) = app.workouts.update { if (draft) it.copy(draft = new) else it.withSet(c, new) }
 
-    when (field) {
+    when (field.removePrefix("draft-")) {
         "reps" -> NumberPicker(set.targetReps ?: 0, 1.0, "reps", ::number, onBack) { save(set.copy(reps = it.toInt())) }
         "seconds" -> NumberPicker(set.seconds ?: 0, 5.0, "", { clock(it.toLong()) }, onBack) { save(set.copy(seconds = it.toInt())) }
+        "meters" -> NumberPicker(
+            units.showDistance(set.meters ?: 0, kind), units.distanceStep(kind), units.distanceLabel(kind), ::number, onBack,
+        ) { save(set.copy(meters = units.meters(it, kind))) }
         else -> NumberPicker(units.show(set.weightKg ?: 0.0), units.step, units.label, ::number, onBack) {
             save(set.copy(weightKg = units.kg(it)))
         }

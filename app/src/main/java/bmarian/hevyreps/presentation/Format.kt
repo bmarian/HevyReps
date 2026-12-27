@@ -3,6 +3,7 @@ package bmarian.hevyreps.presentation
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.materialIcon
 import androidx.compose.material.icons.materialPath
+import bmarian.hevyreps.data.Settings
 import bmarian.hevyreps.workout.Kind
 import bmarian.hevyreps.workout.WorkSet
 import java.text.DecimalFormat
@@ -12,6 +13,8 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.TextStyle
 import java.time.temporal.ChronoUnit
+import kotlin.math.round
+import kotlin.math.roundToInt
 import java.util.Locale
 
 val Icons.Filled.Minus by lazy {
@@ -28,8 +31,9 @@ val Icons.Filled.Minus by lazy {
 
 private const val LB_PER_KG = 2.20462262
 
-class Units(unit: String) {
-    private val lb = unit == "lbs"
+class Units(settings: Settings) {
+    private val lb = settings.weightUnit == "lbs"
+    private val miles = settings.distanceUnit == "miles"
     val label = if (lb) "lb" else "kg"
     val step = if (lb) 5.0 else 1.0
 
@@ -38,6 +42,26 @@ class Units(unit: String) {
     fun kg(value: Double) = if (lb) value / LB_PER_KG else value
 
     fun format(kg: Double?) = "${kg?.let { number(show(it)) } ?: "–"} $label"
+
+    // Carries are short, so they get meters or yards
+    private fun metersPerUnit(kind: Kind) = when {
+        kind == Kind.CARRY -> if (miles) 0.9144 else 1.0
+        else -> if (miles) 1609.344 else 1000.0
+    }
+
+    fun distanceLabel(kind: Kind) = if (kind == Kind.CARRY) (if (miles) "yd" else "m") else (if (miles) "mi" else "km")
+
+    fun distanceStep(kind: Kind) = if (kind == Kind.CARRY) 5.0 else 0.1
+
+    fun showDistance(meters: Int, kind: Kind): Double {
+        val value = meters / metersPerUnit(kind)
+        return if (kind == Kind.CARRY) round(value) else value
+    }
+
+    fun meters(value: Double, kind: Kind) = (value * metersPerUnit(kind)).roundToInt()
+
+    fun distance(meters: Int?, kind: Kind) =
+        "${meters?.let { number(showDistance(it, kind)) } ?: "–"} ${distanceLabel(kind)}"
 }
 
 fun count(n: Int, word: String) = "$n $word${if (n == 1) "" else "s"}"
@@ -62,6 +86,8 @@ fun WorkSet.summary(kind: Kind, units: Units): String {
         Kind.ASSISTED -> if (loaded) "−$weight $reps" else reps
         Kind.DURATION -> clock(seconds)
         Kind.WEIGHT_DURATION -> "$weight · ${clock(seconds)}"
+        Kind.DISTANCE -> "${units.distance(meters, kind)} · ${clock(seconds)}"
+        Kind.CARRY -> "$weight · ${units.distance(meters, kind)}"
         Kind.OTHER -> "Not supported"
     }
 }

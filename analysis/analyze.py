@@ -9,8 +9,9 @@ How a set is counted:
   4. match     slide each cut over the recording and keep the strong matches
   5. chain     keep the longest run without a long gap
   6. extend    grow the run at both ends while the rhythm and size hold
+  7. repeat    look for more runs before and after it: the other side, or the rest of a paused set
 
-The second longest of the 8 runs is the count. Keep in sync with RepCounter.kt.
+The second longest of the 8 runs is used. Keep in sync with RepCounter.kt and StepCounter.kt.
 """
 import argparse
 from collections import defaultdict
@@ -37,6 +38,17 @@ EXTEND_GAP = (0.7, 1.3)
 EXTEND_SIZE = (0.5, 2.0)     # size next to the reps in the run
 PHASES = 8
 EDGE = 0.4                   # part of a rep that may be cut off by the start or stop
+MIN_RUN = 3                  # reps in an extra run
+SAME_PERIOD = 1.25           # how close an extra run must be to belong to a paused set
+SAME_SIZE = 2.0
+SIDE_PERIOD = 1.5            # both sides keep about the same tempo
+SIDE_SIZE = 0.35
+STEP_WINDOW_SEC = 4.0
+STEP_HOP_SEC = 0.5
+STEP_LAGS = (14, 71)         # 0.28-1.4 s
+MAX_STEP_LAG = 38            # longer than this is a full stride, two steps
+STEP_MATCH = 0.2
+MIN_BOUNCE = 0.4             # m/s²
 LOW_REPS = 4                 # sets this short get their own row
 
 
@@ -228,9 +240,9 @@ def extend(reps, score, energy, period):
     return reps
 
 
-def count(data):
-    grid, smoothed = clean(data)
-    if smoothed is None:
+def find_run(smoothed):
+    """The best run of reps in this part of the recording."""
+    if smoothed.shape[1] < WINDOW_SEC * FS:
         return None
     found = periodic_stretch(remove_drift(smoothed, DRIFT_SEC * FS))
     if found is None:
@@ -245,17 +257,112 @@ def count(data):
     for template in phase_templates(x, weights, start, period):
         score, energy = match_curve(x, template, weights, edge)
         run = chain(pick(score, energy, period), period)
-        results.append((extend(run, score, energy, period), run, score, energy, template))
+        results.append((extend(run, score, energy, period), run, score, energy))
     results.sort(key=lambda r: len(r[0]), reverse=True)
-    reps, run, score, energy, template = results[min(1, len(results) - 1)]
+    reps, run, score, energy = results[min(1, len(results) - 1)]
+    if not reps:
+        return None
 
     def on_grid(a, fill):
         a = a[edge:edge + x.shape[1]]
         return np.pad(a, (0, x.shape[1] - len(a)), constant_values=fill)
 
-    return {"reps": len(reps), "starts": [max(0, r - edge) for r in reps], "period": period,
-            "cutoff": edge_cutoff(score, run), "score": on_grid(score, -1), "energy": on_grid(energy, 0),
-            "length": template.shape[1], "grid": grid}
+    first, end = max(0, reps[0] - edge), min(x.shape[1], reps[-1] - edge + period)
+    power = (x[:, first:end] ** 2).mean(axis=1)
+    return {"first": first, "end": end, "period": period, "starts": [max(0, r - edge) for r in reps],
+            "size": np.sqrt([power[:3].sum(), power[3:].sum()]), "cutoff": edge_cutoff(score, run),
+            "offset": 0, "score": on_grid(score, -1), "energy": on_grid(energy, 0)}
+
+
+def find_runs(smoothed, offset=0, extra=False):
+    """The best run, then the same again in what's left before and after it, in order of time."""
+    run = find_run(smoothed)
+    if run is None:
+        return []
+    run["offset"] = offset
+    if len(run["starts"]) < MIN_RUN:
+        return [] if extra else [run]
+    return (find_runs(smoothed[:, :run["first"]], offset, True) + [run]
+            + find_runs(smoothed[:, run["end"]:], offset + run["end"], True))
+
+
+def gap(a, b):
+    """Samples between two runs."""
+    if a["offset"] > b["offset"] or (a["offset"] == b["offset"] and a["first"] > b["first"]):
+        a, b = b, a
+    return b["offset"] + b["first"] - a["offset"] - a["end"]
+
+
+def same_set(run, main):
+    """The rest of a set that was paused for a moment."""
+    ratio = run["size"] / (main["size"] + 1e-12)
+    period = run["period"] / main["period"]
+    return (1 / SAME_PERIOD < period < SAME_PERIOD and gap(run, main) < main["period"]
+            and np.all((ratio > 1 / SAME_SIZE) & (ratio < SAME_SIZE)))
+
+
+def other_side(run, main):
+    return (1 / SIDE_PERIOD < run["period"] / main["period"] < SIDE_PERIOD
+            and np.any(run["size"] >= SIDE_SIZE * main["size"]))
+
+
+def split_sides(reps):
+    """Both sides do about the same reps, so the switch is where the runs balance best."""
+    cut = min(range(1, len(reps) + 1), key=lambda i: abs(sum(reps[:i]) - sum(reps[i:])))
+    return [sum(reps[:cut]), sum(reps[cut:])] if cut < len(reps) else [sum(reps)]
+
+
+def reps_per_side(sides):
+    """A side the watch can't see counts far too few."""
+    if len(sides) == 2 and 2 * min(sides) >= max(sides):
+        return (sum(sides) + 1) // 2
+    return max(sides)
+
+
+def count(data, per_side=False):
+    grid, smoothed = clean(data)
+    runs = [] if smoothed is None else find_runs(smoothed)
+    if not runs:
+        return None
+    main = max(runs, key=lambda r: len(r["starts"]))
+    belongs = other_side if per_side else same_set
+    runs = [r for r in runs if r is main or belongs(r, main)]
+    reps = [len(r["starts"]) for r in runs]
+    sides = split_sides(reps) if per_side else [sum(reps)]
+
+    score, energy = np.full(len(grid), np.nan), np.zeros(len(grid))
+    for r in sorted(runs, key=lambda r: -len(r["score"])):
+        part = slice(r["offset"], r["offset"] + len(r["score"]))
+        score[part], energy[part] = r["score"], r["energy"]
+    return {"reps": reps_per_side(sides), "sides": sides, "period": main["period"], "cutoff": main["cutoff"],
+            "spans": [(r["offset"] + s, r["period"]) for r in runs for s in r["starts"]],
+            "score": score, "energy": energy, "grid": grid}
+
+
+def count_steps(accel):
+    """Steps from the bounce in the size of the acceleration, whatever way the wrist is turned."""
+    if len(accel) < 10:
+        return 0
+    seconds = (accel[:, 0] - accel[0, 0]) / 1e9
+    size = np.interp(np.arange(0, seconds[-1], 1 / FS), seconds, np.linalg.norm(accel[:, 1:], axis=1))
+    bounce = smooth(size, 5) - smooth(size, FS)
+    win, hop = int(STEP_WINDOW_SEC * FS), int(STEP_HOP_SEC * FS)
+    if len(bounce) < win:
+        return 0
+    steps = 0.0
+    for now in range(0, len(bounce) - hop + 1, hop):
+        if bounce[max(0, now - hop // 2):now + hop + hop // 2].std() < MIN_BOUNCE:
+            continue
+        start = min(max(0, now + hop // 2 - win // 2), len(bounce) - win)
+        part = bounce[start:start + win]
+        ac = autocorr(part[None], *STEP_LAGS)[0]
+        i = np.arange(1, len(ac) - 1)
+        peaks = i[(ac[i - 1] < ac[i]) & (ac[i] >= ac[i + 1])]
+        if not len(peaks) or ac[peaks].max() < STEP_MATCH:
+            continue
+        lag = STEP_LAGS[0] + next(p for p in peaks if ac[p] >= 0.5 * ac[peaks].max())
+        steps += hop / lag if lag <= MAX_STEP_LAG else 2 * hop / lag
+    return round(steps)
 
 
 def plot(sets, out):
@@ -278,10 +385,11 @@ def plot(sets, out):
         real = int(meta["actual_reps"])
         counted = result["reps"] if result else 0
         if result:
-            grid, score, starts = result["grid"], result["score"], result["starts"]
-            for s in starts:
+            grid, score, spans = result["grid"], result["score"], result["spans"]
+            starts = [s for s, _ in spans]
+            for s, length in spans:
                 for ax in row:
-                    ax.axvspan(grid[s], grid[min(s + result["length"], len(grid) - 1)],
+                    ax.axvspan(grid[s], grid[min(s + length, len(grid) - 1)],
                                color="#1baf7a", alpha=0.13, lw=0)
             bars = [(MATCH_MIN, "#e34948", "--")]
             if result["cutoff"] < MATCH_MIN:
@@ -304,7 +412,8 @@ def plot(sets, out):
         labels = meta.get("labels", "").replace(";", ", ") or "no label"
         verdict = "✓" if counted == real else f"off by {counted - real:+d}"
         row[0].set_title(f"{time}  {labels}  |  real reps: {real}", loc="left", fontweight="bold", fontsize=11)
-        row[2].set_title(f"counted {counted} (real {real})  {verdict}", loc="left", fontsize=11,
+        sides = f" ({' + '.join(map(str, result['sides']))})" if result and len(result["sides"]) > 1 else ""
+        row[2].set_title(f"counted {counted}{sides} (real {real})  {verdict}", loc="left", fontsize=11,
                          color="#222" if counted == real else "#c0392b")
         row[2].set_ylabel("match with a rep")
         for ax in row:
@@ -341,13 +450,18 @@ def main():
     parser.add_argument("--plot", action="store_true", help="save a plot in each exercise folder")
     args = parser.parse_args()
 
-    sets, by_exercise, by_label, lifts = defaultdict(list), defaultdict(list), defaultdict(list), []
+    sets, by_exercise, by_label = defaultdict(list), defaultdict(list), defaultdict(list)
+    lifts, walks = [], []
     print(f"{'file':48} {'real':>4} {'count':>5}")
     for path in sorted(args.folder.rglob("*.csv")):
         meta, data = load(path)
         if not any(len(d) for d in data.values()):
             continue
-        result = count(data)
+        if "distance_m" in meta:
+            meters, steps = int(meta["distance_m"]), count_steps(data["a"])
+            walks.append(f"{path.name[:48]:48} {meters:5} m {steps:5} steps {meters / max(steps, 1):5.2f} m/step")
+            continue
+        result = count(data, meta.get("per_side") == "true")
         counted, real = (result["reps"] if result else 0), int(meta["actual_reps"])
         print(f"{path.name[:48]:48} {real:4} {counted:5}")
         sets[path.parent].append((path, meta, data, result))
@@ -365,6 +479,8 @@ def main():
     print("\nerror is the average number of reps off; bias below 0 means it counts too few")
     print_scores("exercise", sorted(by_exercise.items()) + [("ALL LIFTS", lifts)])
     print_scores("label", sorted(by_label.items()))
+    if walks:
+        print("\ndistance\n" + "\n".join(walks))
     if args.plot:
         for folder, items in sets.items():
             plot(items, folder / f"plot_{folder.name}.png")
