@@ -1,4 +1,6 @@
+import { readdirSync, readFileSync } from 'node:fs'
 import { createServer } from 'node:http'
+import { extname } from 'node:path'
 
 const { HEVY_CLIENT_ID, HEVY_CLIENT_SECRET, PORT = 6969 } = process.env
 if (!HEVY_CLIENT_ID || !HEVY_CLIENT_SECRET) throw new Error('Set HEVY_CLIENT_ID and HEVY_CLIENT_SECRET')
@@ -7,6 +9,17 @@ const grants = {
   '/oauth/token': ({ code, code_verifier }) => code && { grant_type: 'authorization_code', code, ...(code_verifier && { code_verifier }) },
   '/oauth/refresh': ({ refresh_token }) => refresh_token && { grant_type: 'refresh_token', refresh_token },
 }
+
+const types = {
+  '.html': 'text/html; charset=utf-8',
+  '.webp': 'image/webp',
+  '.apk': 'application/vnd.android.package-archive',
+}
+const folder = new URL('./public/', import.meta.url)
+const files = Object.fromEntries(readdirSync(folder).map(name => [
+  name === 'index.html' ? '/' : `/${name}`,
+  { type: types[extname(name)] ?? 'application/octet-stream', body: readFileSync(new URL(name, folder)) },
+]))
 
 async function readJson(req) {
   let body = ''
@@ -21,6 +34,12 @@ createServer(async (req, res) => {
   const reply = (status, body) => {
     res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' })
     res.end(typeof body === 'string' ? body : JSON.stringify(body))
+  }
+
+  const file = ['GET', 'HEAD'].includes(req.method) && files[req.url.split('?')[0]]
+  if (file) {
+    res.writeHead(200, { 'content-type': file.type, 'content-length': file.body.length, 'cache-control': 'no-cache' })
+    return res.end(req.method === 'GET' ? file.body : undefined)
   }
 
   const grant = req.method === 'POST' && grants[req.url]
