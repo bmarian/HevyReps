@@ -2,6 +2,7 @@ package bmarian.hevyreps.data
 
 import android.content.Context
 import androidx.core.content.edit
+import bmarian.hevyreps.BuildConfig
 
 class Settings(context: Context) {
     private val prefs = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
@@ -11,7 +12,7 @@ class Settings(context: Context) {
         set(value) = prefs.edit { putBoolean("count_reps", value) }
 
     var saveSensorData: Boolean
-        get() = prefs.getBoolean("save_sensor_data", true)
+        get() = BuildConfig.DEBUG && prefs.getBoolean("save_sensor_data", true)
         set(value) = prefs.edit { putBoolean("save_sensor_data", value) }
 
     var rest: Int

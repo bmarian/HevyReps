@@ -40,6 +40,11 @@ class Workouts(private val context: Context, private val api: HevyApi) {
         WorkoutService.stop(context)
     }
 
+    fun clear() {
+        discard()
+        waitingDir.listFiles()?.forEach { it.delete() }
+    }
+
     suspend fun save(): Boolean {
         val workout = state.value ?: return false
         val upload = File(waitingDir, "${workout.startedAt}.json")

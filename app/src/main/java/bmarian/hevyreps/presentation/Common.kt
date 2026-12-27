@@ -149,11 +149,12 @@ fun MinusPlus(value: String, onChange: (Int) -> Unit) {
 }
 
 @Composable
-fun Confirm(title: String, visible: Boolean, onDismiss: () -> Unit, onConfirm: () -> Unit) {
+fun Confirm(title: String, visible: Boolean, onDismiss: () -> Unit, text: String? = null, onConfirm: () -> Unit) {
     AlertDialog(
         visible = visible,
         onDismissRequest = onDismiss,
         title = { Text(title) },
+        text = text?.let { { Text(it) } },
         confirmButton = {
             AlertDialogDefaults.ConfirmButton(onClick = {
                 onDismiss()

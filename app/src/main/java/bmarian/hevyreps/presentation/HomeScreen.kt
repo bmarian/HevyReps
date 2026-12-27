@@ -51,7 +51,12 @@ fun HomeScreen(
             offline = false
             app.workouts.sendWaiting()
         } catch (e: HevyException) {
-            if (e.status == 401) onSignedOut() else offline = true
+            if (e.status == 401) {
+                app.library.clear()
+                onSignedOut()
+            } else {
+                offline = true
+            }
         }
         waiting = app.workouts.waiting
         loading = false

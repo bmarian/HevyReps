@@ -89,6 +89,10 @@ class Library(context: Context, private val api: HevyApi, private val settings: 
         Workout(plan.title, System.currentTimeMillis(), exercises, cursor = null).let { it.copy(cursor = it.next(0)) }
     }
 
+    fun clear() {
+        dir.listFiles()?.forEach { it.delete() }
+    }
+
     private suspend fun kinds(ids: List<String>): Map<String, Kind> = coroutineScope {
         val cache = File(dir, "templates.json")
         val known = runCatching { JSONObject(cache.readText()) }.getOrElse { JSONObject() }
