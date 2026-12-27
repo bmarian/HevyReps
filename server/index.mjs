@@ -12,6 +12,9 @@ const grants = {
 
 const types = {
   '.html': 'text/html; charset=utf-8',
+  '.css': 'text/css',
+  '.js': 'text/javascript',
+  '.svg': 'image/svg+xml',
   '.webp': 'image/webp',
   '.apk': 'application/vnd.android.package-archive',
 }

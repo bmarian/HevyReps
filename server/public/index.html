@@ -1,244 +1,158 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width">
-<title>HevyReps</title>
-<meta name="description" content="A Wear OS app that counts your reps and logs the workout to Hevy.">
-<meta property="og:title" content="HevyReps">
-<meta property="og:description" content="A Wear OS app that counts your reps and logs the workout to Hevy.">
-<meta property="og:image" content="https://hevy.ionuthada.online/lifting.webp">
-<link rel="icon" href="/lifting.webp">
-<style>
-:root {
-  color-scheme: light dark;
-  --field: light-dark(#dccfff, #2a2145);
-  --page: light-dark(#fff, #141019);
-  --ink: light-dark(#1b1430, #f1ecff);
-  --soft: light-dark(#574d70, #b9afd2);
-  --line: light-dark(#d9d2e8, #3a3150);
-  --button: light-dark(#1b1430, #e8ddff);
-  --on-button: light-dark(#fff, #1b1430);
-  --head: Bahnschrift, "DIN Alternate", "Roboto Condensed", sans-serif-condensed, "Arial Narrow", sans-serif;
-}
-* { box-sizing: border-box; min-width: 0; }
-html { scroll-behavior: smooth; }
-body { margin: 0; background: var(--page); color: var(--ink); font: 17px/1.55 system-ui, sans-serif; overflow-x: clip; }
-header, section, footer { --side: max(5vw, 20px, (100vw - 1120px) / 2); padding: clamp(40px, 6vw, 80px) var(--side); }
-h1, h2, h3 { font-family: var(--head); font-weight: 700; line-height: 1.1; text-wrap: balance; }
-h1 { font-size: clamp(36px, 5.2vw, 58px); margin: 0 0 20px; }
-h2 { font-size: clamp(28px, 3.4vw, 38px); margin: 0 0 20px; }
-h3 { font-size: 21px; margin: 0 0 8px; }
-p { margin: 0 0 16px; max-width: 62ch; }
-a { color: inherit; text-underline-offset: 3px; }
-:focus-visible { outline: 3px solid currentColor; outline-offset: 3px; }
-small, .soft { color: var(--soft); font-size: 15px; }
-img { display: block; width: 100%; height: auto; }
-
-header { background: var(--field); padding-bottom: 0; }
-.hero { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 340px); gap: 32px 72px; align-items: center; }
-.get { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 24px; margin: 28px 0 12px; }
-.button { display: inline-block; padding: 14px 26px; border-radius: 99px; background: var(--button); color: var(--on-button); font-weight: 600; text-decoration: none; }
-.get a:not(.button) { padding: 10px 0; }
-
-.watch { position: relative; width: min(100%, 300px); margin: 0 auto; padding: 46px 0; }
-.watch::before { content: ""; position: absolute; inset: 0 21%; border-radius: 22px; background: #3b3059; }
-.face { position: relative; aspect-ratio: 1; border-radius: 50%; background: #000; border: 9px solid #17121f; box-shadow: 0 0 0 2px #6d6190; color: #fff; display: grid; place-content: center; text-align: center; container-type: inline-size; }
-.face svg { position: absolute; inset: 0; transform: rotate(-90deg); }
-.face circle { fill: none; stroke-width: 5; stroke-linecap: round; }
-.face span { font-size: 15px; color: #cac4d0; }
-.face b { font: 500 32cqw/1.1 Roboto, system-ui, sans-serif; font-variant-numeric: tabular-nums; }
-
-.trace { margin: 24px calc(-1 * var(--side)) 0; }
-.trace svg { display: block; width: 100%; height: 150px; }
-.trace path { fill: none; stroke: var(--ink); stroke-width: 2.5; vector-effect: non-scaling-stroke; stroke-linejoin: round; }
-.trace path:first-of-type { opacity: .22; }
-.note { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 4px 24px; padding: 12px 0 20px; }
-.note p { margin: 0; }
-button { font: inherit; font-size: 15px; color: inherit; background: none; border: 0; padding: 10px 0; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
-
-.shots { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 32px; margin-top: 32px; padding: 0; list-style: none; }
-.shots.three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-.shots img { max-width: 230px; margin-bottom: 18px; border-radius: 50%; box-shadow: 0 0 0 2px var(--line); }
-.shots p { font-size: 16px; margin: 0; }
-.fill { background: var(--field); }
-
-.score { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 32px 72px; margin: 28px 0; }
-.score b { font: 700 clamp(48px, 7vw, 76px)/1 var(--head); display: block; margin-bottom: 8px; }
-.score p { margin: 0; }
-
-.ways { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 40px 72px; margin-top: 40px; }
-ol { margin: 0; padding-left: 1.3em; max-width: 62ch; }
-li { margin-bottom: 10px; padding-left: 4px; }
-.shots li { padding: 0; margin: 0; }
-pre { margin: 8px 0 0; padding: 12px 16px; overflow-x: auto; border-radius: 10px; background: #1b1430; color: #f1ecff; font: 15px/1.6 ui-monospace, Consolas, monospace; }
-pre i { color: #c3a6ff; }
-footer { border-top: 1px solid var(--line); padding-block: 28px; }
-
-@media (max-width: 820px) {
-  .hero, .ways { grid-template-columns: minmax(0, 1fr); }
-  .shots { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 32px 20px; }
-  .watch { width: min(70%, 260px); }
-}
-@media (max-width: 560px) {
-  .shots.three { grid-template-columns: minmax(0, 1fr); }
-  .three li { display: grid; grid-template-columns: 120px minmax(0, 1fr); column-gap: 20px; align-items: center; }
-  .three img { margin: 0; }
-  .score { grid-template-columns: minmax(0, 1fr); }
-}
-</style>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>HevyReps</title>
+  <meta name="description" content="A rep counter for your watch that saves your workouts to Hevy.">
+  <link rel="icon" href="/icon.svg">
+  <link rel="stylesheet" href="/style.css">
+  <script src="/watch.js" defer></script>
 </head>
 <body>
 
-<header>
-  <div class="hero">
+<header class="panel">
+  <div class="container intro">
     <div>
-      <h1>A rep counter for your watch that logs to Hevy</h1>
-      <p>Pick one of your Hevy routines on the watch and start lifting. HevyReps counts the reps from how your wrist moves. When you're done, the workout is in Hevy like any other.</p>
-      <div class="get">
-        <a class="button" href="/hevyreps.apk" download>Download the APK</a>
+      <img class="icon" src="/icon.svg" alt="" width="88" height="88">
+      <h1>HevyReps,<br>a rep counter for your watch</h1>
+      <p>Pick one of your Hevy routines on the watch and start lifting. The app counts the reps automatically. When you're done, the workout is in Hevy.</p>
+      <div class="buttons">
+        <a class="download" href="/hevyreps.apk" download>Download the APK</a>
         <a href="#install">How to install it</a>
       </div>
-      <small>2.5 MB. Free. You need a Wear OS 3 (or newer) watch, an Android phone and a Hevy account.</small>
+      <p>A watch with Wear OS 3 (or newer) is needed.</p>
     </div>
-    <div class="watch" aria-hidden="true">
-      <div class="face">
-        <svg viewBox="0 0 100 100"><circle cx="50" cy="50" r="46.5" stroke="#332f3b"/><circle id="ring" cx="50" cy="50" r="46.5" stroke="#e8ddff" pathLength="100" stroke-dasharray="100 100"/></svg>
-        <span id="time">0:25</span>
-        <b id="reps">10</b>
-        <span>of 10</span>
+    <svg class="watch" viewBox="0 0 300 390" fill="#fff" font-size="15" text-anchor="middle" aria-hidden="true">
+      <rect x="63" width="174" height="390" rx="22" fill="#3b3059"/>
+      <circle cx="150" cy="195" r="149" fill="#17121f" stroke="#6d6190" stroke-width="2"/>
+      <circle cx="150" cy="195" r="140" fill="#000"/>
+      <g fill="none" stroke-width="13">
+        <circle cx="150" cy="195" r="131" stroke="#332f3b"/>
+        <circle id="ring" cx="150" cy="195" r="131" stroke="#e8ddff" pathLength="100" stroke-dasharray="100 100" transform="rotate(-90 150 195)"/>
+      </g>
+      <text id="time" x="150" y="140">0:25</text>
+      <text id="count" x="150" y="226" font-size="90" font-weight="500">10</text>
+      <text x="150" y="262">of 10</text>
+    </svg>
+  </div>
+  <svg class="wave" viewBox="0 0 252 100" preserveAspectRatio="none" aria-hidden="true">
+    <polyline id="line-back" opacity="0.2"/>
+    <polyline id="line"/>
+  </svg>
+</header>
+
+<section>
+  <div class="container">
+    <h2>What a set looks like</h2>
+    <div class="screens">
+      <div>
+        <img src="/ready.webp" alt="Watch screen: overhead press, set 2 of 3, 40 kg, 8 to 10 reps" width="454" height="454">
+        <h3>Before</h3>
+        <p>The weight and reps come from your routine, with what you did last time underneath.</p>
+      </div>
+      <div>
+        <img src="/lifting.webp" alt="Watch screen: 7 of 8 to 10 reps counted" width="454" height="454">
+        <h3>During</h3>
+        <p>Tap Start and lift. The number goes up as you go.</p>
+      </div>
+      <div>
+        <img src="/log.webp" alt="Watch screen: 10 reps with minus and plus buttons" width="454" height="454">
+        <h3>After</h3>
+        <p>Check the count.</p>
+      </div>
+      <div>
+        <img src="/rest.webp" alt="Watch screen: rest timer at 1:15" width="454" height="454">
+        <h3>Rest</h3>
+        <p>The watch will buzz when it's time to lift again.</p>
       </div>
     </div>
   </div>
-  <div class="trace" aria-hidden="true">
-    <svg id="trace" viewBox="0 0 252 100" preserveAspectRatio="none"><path/><path/></svg>
-  </div>
-  <div class="note">
-    <p class="soft">A real set of 10 overhead presses, recorded on one of our watches. The line is the accelerometer.</p>
-    <button id="play" hidden>Pause</button>
-  </div>
-</header>
-
-<!-- Video goes here:
-<section>
-  <h2>See it in the gym</h2>
-  <video controls preload="none" poster="/video.webp" src="/video.mp4"></video>
-</section>
--->
-
-<section>
-  <h2>What a set looks like</h2>
-  <ul class="shots">
-    <li><img src="/ready.webp" alt="Watch screen: overhead press, set 2 of 3, 40 kg, 8 to 10 reps" width="454" height="454"><h3>Before</h3><p>The weight and reps come from your routine, with what you did last time underneath.</p></li>
-    <li><img src="/lifting.webp" alt="Watch screen: 7 of 8 to 10 reps counted" width="454" height="454"><h3>During</h3><p>Tap Start and lift. The number goes up as you go.</p></li>
-    <li><img src="/log.webp" alt="Watch screen: 10 reps with minus and plus buttons" width="454" height="454"><h3>After</h3><p>Check the count. If it's off, turn the bezel or tap plus and minus, then log it.</p></li>
-    <li><img src="/rest.webp" alt="Watch screen: rest timer at 1:15" width="454" height="454"><h3>Rest</h3><p>The timer starts by itself and the watch buzzes when it runs out.</p></li>
-  </ul>
 </section>
 
-<section class="fill">
-  <h2>Not everything is ten reps of bench</h2>
-  <ul class="shots three">
-    <li><img src="/side.webp" alt="Watch screen: 5 of 10 reps on side 2" width="454" height="454" loading="lazy"><div><h3>One side at a time</h3><p>Do both legs of a split squat in one set. It counts each side and logs the reps per side.</p></div></li>
-    <li><img src="/carry.webp" alt="Watch screen: 20 of 30 metres" width="454" height="454" loading="lazy"><div><h3>Carries</h3><p>Distance comes from your steps. The first one is a guess. Correct it and it learns your stride.</p></div></li>
-    <li><img src="/plank.webp" alt="Watch screen: plank timer" width="454" height="454" loading="lazy"><div><h3>Planks and holds</h3><p>It times the hold and buzzes when you reach your target, so you don't have to look.</p></div></li>
-  </ul>
-</section>
-
-<section>
-  <h2>How well does it count?</h2>
-  <p>Well, but not perfectly. That's why you see the number before it's logged.</p>
-  <div class="score">
-    <div><b>98 of 100</b><p>sets we recorded in the gym came out right or one rep off. 68 were exactly right. We built the counter using these sets, so they're the easy test.</p></div>
-    <div><b>97%</b><p>right or one rep off on <a href="https://mmfit.github.io/">MM-Fit</a>, a public set of workouts recorded by other people. 75% were exactly right, over 1,114 recordings. We left out alternating curls, because each wrist only sees half of them.</p></div>
-  </div>
-  <p>Very short sets are the hardest. Of our 13 sets with four reps or fewer, it got 7 exactly right and the rest one off.</p>
-</section>
-
-<section class="fill" id="install">
-  <h2>Install it</h2>
-  <p>It isn't on Google Play, so you have to put it on the watch yourself. It takes about ten minutes the first time.</p>
-
-  <h3 style="margin-top:32px">First, on the watch</h3>
-  <ol>
-    <li>Open Settings, About watch, Software information, and tap Software version until it says developer mode is on. On a Pixel Watch it's Settings, System, About, Versions, Build number.</li>
-    <li>Go back to Settings and open Developer options. Turn on ADB debugging, then Wireless debugging.</li>
-    <li>Make sure the watch is on the same Wi-Fi as the phone or computer you'll use.</li>
-  </ol>
-
-  <div class="ways">
-    <div>
-      <h3>Then from your phone</h3>
-      <ol>
-        <li><a href="/hevyreps.apk" download>Download the APK</a> on the phone.</li>
-        <li>Install <a href="https://play.google.com/store/apps/details?id=org.freepoc.wearinstaller2">Wear Installer 2</a> from Google Play. It's free and not ours.</li>
-        <li>On the watch, open Wireless debugging. Type the IP address it shows into Wear Installer 2.</li>
-        <li>Tap Pair new device on the watch, and choose to pair in Wear Installer 2. Enter the code, a space, and the port under the code.</li>
-        <li>Go back one screen on the watch. The port there is a different one. Use that one to connect.</li>
-        <li>Pick the APK you downloaded and install it.</li>
-      </ol>
-    </div>
-    <div>
-      <h3>Or from a computer, with ADB</h3>
-      <ol>
-        <li><a href="/hevyreps.apk" download>Download the APK</a>, and get <a href="https://developer.android.com/tools/releases/platform-tools">ADB from Google</a> if you don't have it.</li>
-        <li>On the watch, open Wireless debugging and tap Pair new device. It shows an IP address with a port, and a code. Put your watch's numbers in here, then type the code when it asks:<pre>adb pair <i>WATCH_IP</i>:<i>PORT</i></pre></li>
-        <li>Go back one screen. The IP is the same but the port is different. Connect with the new port:<pre>adb connect <i>WATCH_IP</i>:<i>NEW_PORT</i></pre></li>
-        <li>Install it, from the folder you downloaded the APK to:<pre>adb install hevyreps.apk</pre></li>
-      </ol>
+<section class="panel">
+  <div class="container">
+    <h2>Not everything is ten reps of bench</h2>
+    <div class="screens three">
+      <div>
+        <img src="/side.webp" alt="Watch screen: 5 of 10 reps on side 2" width="454" height="454">
+        <h3>One side at a time</h3>
+      </div>
+      <div>
+        <img src="/carry.webp" alt="Watch screen: 20 of 30 metres" width="454" height="454">
+        <h3>Carries</h3>
+      </div>
+      <div>
+        <img src="/plank.webp" alt="Watch screen: plank timer" width="454" height="454">
+        <h3>Planks and holds</h3>
+      </div>
     </div>
   </div>
-
-  <h3 style="margin-top:40px">Last bit</h3>
-  <p>Open HevyReps on the watch and tap Sign in. Your phone opens Hevy, where you allow access. A Google page then asks you to allow it once more. After that your routines are on the watch. Turn Wireless debugging off again, because it drains the battery.</p>
 </section>
 
-<section id="privacy">
-  <h2>Your data</h2>
-  <p>HevyReps reads your routines, your past workouts, and your username and units, so it can show them on the watch. It adds the workouts you save. They go straight from the watch to Hevy.</p>
-  <p>Signing in goes through our server, because Hevy doesn't allow the app's secret key on a watch. The server passes your login on and doesn't store it. The login is kept on your watch.</p>
-  <p>The watch also saves the motion data of your sets. It stays on the watch and is never uploaded. You can turn it off under Save sensor data in the settings.</p>
-  <p>To disconnect, open your profile settings in Hevy and go to Apps and AI plugins. Uninstalling the app deletes everything it kept on the watch.</p>
-  <p>Questions, or something not working? Find me on <a href="https://github.com/bmarian">GitHub</a>.</p>
+<section>
+  <div class="container">
+    <h2>How well does it count?</h2>
+    <div class="columns">
+      <div>
+        <p class="number">98 of 100</p>
+        <p>sets we recorded in the gym came out right or one rep off.</p>
+      </div>
+      <div>
+        <p class="number">97%</p>
+        <p>right or one rep off on <a href="https://mmfit.github.io/">MM-Fit</a>.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="panel" id="install">
+  <div class="container">
+    <h2>Install it</h2>
+    <p>It isn't on Google Play, so you have to put it on the watch yourself. It takes about ten minutes the first time.</p>
+
+    <h3>First, on the watch</h3>
+    <ol>
+      <li>Open Settings, About watch, Software information, and tap Software version until it says developer mode is on. On a Pixel Watch it's Settings, System, About, Versions, Build number.</li>
+      <li>Go back to Settings and open Developer options. Turn on ADB debugging, then Wireless debugging.</li>
+      <li>Make sure the watch is on the same Wi-Fi as the phone or computer you'll use.</li>
+    </ol>
+
+    <div class="columns">
+      <div>
+        <h3>Then from your phone</h3>
+        <ol>
+          <li><a href="/hevyreps.apk" download>Download the APK</a> on the phone.</li>
+          <li>Install <a href="https://play.google.com/store/apps/details?id=org.freepoc.wearinstaller2">Wear Installer 2</a> from Google Play. It's free and not ours.</li>
+          <li>On the watch, open Wireless debugging. Type the IP address it shows into Wear Installer 2.</li>
+          <li>Tap Pair new device on the watch, and choose to pair in Wear Installer 2. Enter the code, a space, and the port under the code.</li>
+          <li>Go back one screen on the watch. The port there is a different one. Use that one to connect.</li>
+          <li>Pick the APK you downloaded and install it.</li>
+        </ol>
+      </div>
+      <div>
+        <h3>Or from a computer, with ADB</h3>
+        <ol>
+          <li><a href="/hevyreps.apk" download>Download the APK</a>, and get <a href="https://developer.android.com/tools/releases/platform-tools">ADB from Google</a> if you don't have it.</li>
+          <li>On the watch, open Wireless debugging and tap Pair new device. It shows an IP address with a port, and a code. Put your watch's numbers in here, then type the code when it asks:
+          <pre>adb pair <i>WATCH_IP</i>:<i>PORT</i></pre></li>
+          <li>Go back one screen. The IP is the same but the port is different. Connect with the new port:
+          <pre>adb connect <i>WATCH_IP</i>:<i>NEW_PORT</i></pre></li>
+          <li>Install it, from the folder you downloaded the APK to:
+          <pre>adb install hevyreps.apk</pre></li>
+        </ol>
+      </div>
+    </div>
+  </div>
 </section>
 
 <footer>
-  <small>HevyReps is an independent app made for Hevy users. Hevy doesn't make, run or endorse it.</small>
+  <div class="container">
+    <p>HevyReps is an independent app made for Hevy users. Hevy doesn't make, run or endorse it.</p>
+    <p>Questions, or something not working? Find us on <a href="https://github.com/bmarian/HevyReps">GitHub</a>.</p>
+    <p><a href="/privacy.html">Privacy</a></p>
+  </div>
 </footer>
 
-<script>
-{
-  const wave = [-3,-6,-10,-13,-16,-20,-27,-37,-48,-51,-39,-20,-4,4,8,15,22,29,30,28,23,20,17,13,7,2,-1,-2,-3,-4,-4,-4,-5,-5,-2,4,6,4,1,1,-3,-7,-12,-14,-15,-15,-15,-13,-13,-15,-18,-20,-17,-7,9,24,32,25,12,0,-4,-2,3,11,16,14,6,7,28,55,58,36,3,-34,-65,-76,-64,-42,-16,7,21,26,32,48,69,76,58,14,-41,-86,-100,-77,-35,0,20,33,45,59,68,64,42,0,-52,-90,-90,-58,-20,5,19,30,45,57,60,49,25,-11,-55,-87,-85,-52,-14,11,23,30,41,55,59,48,28,-1,-41,-80,-94,-72,-32,1,20,35,50,62,64,53,36,15,-12,-46,-76,-79,-56,-23,-1,12,23,38,54,59,51,33,9,-24,-62,-84,-77,-45,-11,10,21,32,50,63,63,49,27,-6,-49,-87,-91,-57,-14,8,15,23,36,51,59,52,32,7,-23,-59,-84,-81,-52,-17,9,27,44,62,72,68,51,26,-7,-47,-81,-93,-69,-34,-5,9,18,29,35,31,24,20,18,17,17,16,10,3,-1,0,1,4,8,12,13,13,12,12,11,10,6,8,19,39,49,31,-7,-45,-68,-73,-63,-49,-40,-33,-25,-18,-14,-11,-7]
-  const counted = [8.6, 10, 11.4, 12.8, 14.2, 15.7, 17.2, 18.6, 20.1, 21.5]
-  const length = (wave.length - 1) / 10, wait = 4
-  const $ = id => document.getElementById(id)
-  const [faint, bold] = document.querySelectorAll('#trace path')
-  const line = n => 'M' + wave.slice(0, n).map((y, x) => `${x},${50 - y * .44}`).join('L')
-  const show = t => {
-    const reps = counted.filter(c => c <= t).length
-    bold.setAttribute('d', line(Math.max(2, Math.round(t * 10) + 1)))
-    $('reps').textContent = reps
-    $('time').textContent = '0:' + String(Math.floor(t)).padStart(2, '0')
-    $('ring').style.strokeDasharray = `${reps * 10} 100`
-    $('ring').style.opacity = reps ? 1 : 0
-  }
-  faint.setAttribute('d', line(wave.length))
-  show(length)
-
-  let at = 5, last = 0, playing = !matchMedia('(prefers-reduced-motion: reduce)').matches
-  const tick = now => {
-    if (!playing) return
-    at = (at + Math.min(.1, (now - last) / 1000)) % (length + wait)
-    last = now
-    show(Math.min(at, length))
-    requestAnimationFrame(tick)
-  }
-  const label = () => { $('play').textContent = playing ? 'Pause' : 'Play' }
-  $('play').hidden = false
-  $('play').onclick = () => { playing = !playing; label(); requestAnimationFrame(tick) }
-  label()
-  requestAnimationFrame(tick)
-}
-</script>
 </body>
 </html>
