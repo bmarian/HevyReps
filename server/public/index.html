@@ -72,6 +72,7 @@ ol { margin: 0; padding-left: 1.3em; max-width: 62ch; }
 li { margin-bottom: 10px; padding-left: 4px; }
 .shots li { padding: 0; margin: 0; }
 pre { margin: 8px 0 0; padding: 12px 16px; overflow-x: auto; border-radius: 10px; background: #1b1430; color: #f1ecff; font: 15px/1.6 ui-monospace, Consolas, monospace; }
+pre i { color: #c3a6ff; }
 footer { border-top: 1px solid var(--line); padding-block: 28px; }
 
 @media (max-width: 820px) {
@@ -181,9 +182,9 @@ footer { border-top: 1px solid var(--line); padding-block: 28px; }
       <h3>Or from a computer, with ADB</h3>
       <ol>
         <li><a href="/hevyreps.apk" download>Download the APK</a>, and get <a href="https://developer.android.com/tools/releases/platform-tools">ADB from Google</a> if you don't have it.</li>
-        <li>On the watch, open Wireless debugging and tap Pair new device. Use the address and code it shows:<pre>adb pair 192.168.1.20:37123</pre></li>
-        <li>Go back one screen. The port is different there. Connect with that one:<pre>adb connect 192.168.1.20:41555</pre></li>
-        <li>Install it:<pre>adb install hevyreps.apk</pre></li>
+        <li>On the watch, open Wireless debugging and tap Pair new device. It shows an IP address with a port, and a code. Put your watch's numbers in here, then type the code when it asks:<pre>adb pair <i>WATCH_IP</i>:<i>PORT</i></pre></li>
+        <li>Go back one screen. The IP is the same but the port is different. Connect with the new port:<pre>adb connect <i>WATCH_IP</i>:<i>NEW_PORT</i></pre></li>
+        <li>Install it, from the folder you downloaded the APK to:<pre>adb install hevyreps.apk</pre></li>
       </ol>
     </div>
   </div>
