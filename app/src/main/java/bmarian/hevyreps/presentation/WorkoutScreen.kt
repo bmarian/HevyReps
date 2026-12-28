@@ -226,7 +226,6 @@ private fun Lifting(app: HevyRepsApp, w: Workout, units: Units) {
     var cancelling by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
-    KeepScreenOn()
     DisposableEffect(Unit) {
         if (ex.kind.reps || ex.kind.distance) recorder.start()
         onDispose { recorder.stop() }

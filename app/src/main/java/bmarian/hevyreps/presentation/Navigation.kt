@@ -36,6 +36,7 @@ fun HevyRepsNav(app: HevyRepsApp, openWorkout: Boolean, onOpened: () -> Unit) {
 
     fun pick(field: String, c: Cursor) = nav.navigate("pick/$field/${c.ex}/${c.set}")
 
+    KeepScreenOn(app.workouts)
     SwipeDismissableNavHost(
         navController = nav,
         startDestination = start,

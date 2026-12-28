@@ -15,6 +15,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.State
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.rememberUpdatedState
@@ -45,6 +46,7 @@ import androidx.wear.compose.material3.TimeText
 import androidx.wear.compose.material3.TimeTextDefaults
 import androidx.wear.compose.material3.timeTextCurvedText
 import androidx.wear.compose.material3.timeTextSeparator
+import bmarian.hevyreps.workout.Workouts
 import kotlinx.coroutines.delay
 
 @Composable
@@ -191,10 +193,11 @@ fun rememberNow(periodMs: Long = 1000): State<Long> = produceState(System.curren
 }
 
 @Composable
-fun KeepScreenOn() {
+fun KeepScreenOn(workouts: Workouts) {
     val view = LocalView.current
-    DisposableEffect(view) {
-        view.keepScreenOn = true
+    val active = workouts.current.collectAsState().value != null
+    DisposableEffect(view, active) {
+        view.keepScreenOn = active
         onDispose { view.keepScreenOn = false }
     }
 }
