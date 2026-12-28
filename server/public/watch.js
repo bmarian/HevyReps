@@ -16,25 +16,54 @@ const samples = [
 // rep end
 const reps = [86, 100, 114, 128, 142, 157, 172, 186, 201, 215]
 
-const points = samples.map((value, i) => `${i},${50 - value * 0.44}`)
+// bar at the bottom, top, bottom, ...
+const turns = [70, 75, 85, 90, 98, 103, 112, 117, 126, 132, 140, 147, 155, 161, 170, 176, 184, 190, 198, 205, 210]
+
+const last = samples.length - 1
+const points = samples.map((value, i) => [i, 50 + value * 0.44])
+
+function barHeight(i) {
+  const next = turns.findIndex(turn => turn > i)
+  if (next < 1) return 0
+  const progress = (i - turns[next - 1]) / (turns[next] - turns[next - 1])
+  const up = (1 - Math.cos(progress * Math.PI)) / 2
+  return next % 2 ? up : 1 - up
+}
+
+function drawArc(id, degrees) {
+  const arc = document.getElementById(id)
+  arc.setAttribute('stroke-dasharray', `${Math.max(degrees, 0)} 360`)
+  // round caps would leave a dot
+  arc.setAttribute('visibility', degrees > 0 ? 'visible' : 'hidden')
+}
 
 function draw(i) {
   const count = reps.filter(end => end <= i).length
   document.getElementById('count').textContent = count
   document.getElementById('time').textContent = `0:${String(Math.floor(i / 10)).padStart(2, '0')}`
-  document.getElementById('ring').setAttribute('stroke-dasharray', `${count * 10} 100`)
-  document.getElementById('line').setAttribute('points', points.slice(0, i + 1).join(' '))
+  drawArc('ring', count * 36 - 8)
+  drawArc('ring-back', 350 - count * 36)
+
+  const from = Math.floor(i)
+  const [, y] = points[from]
+  const [, nextY] = points[Math.min(from + 1, last)]
+  const tip = [i, y + (nextY - y) * (i - from)]
+  document.getElementById('line').setAttribute('points', [...points.slice(0, from + 1), tip].join(' '))
+
+  // 30 frames, 6 per row
+  const frame = Math.round(barHeight(i) * 29)
+  document.getElementById('lifter').style.backgroundPosition = `${(frame % 6) * 20}% ${Math.floor(frame / 6) * 25}%`
 }
 
-const last = samples.length - 1
 document.getElementById('line-back').setAttribute('points', points.join(' '))
 
 if (matchMedia('(prefers-reduced-motion: reduce)').matches) {
   draw(last)
 } else {
-  let i = 50
-  setInterval(() => {
-    draw(Math.min(i, last))
-    i = i < last + 40 ? i + 1 : 0
-  }, 100)
+  const start = performance.now() - 5000
+  const step = now => {
+    draw(Math.min(Math.max(now - start, 0) / 100 % (last + 40), last))
+    requestAnimationFrame(step)
+  }
+  requestAnimationFrame(step)
 }

@@ -43,6 +43,7 @@ h1, h2, h3 {
 }
 
 h1 {
+  text-wrap: balance;
   font-size: 48px;
 }
 
@@ -79,7 +80,7 @@ img {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 60px;
+  gap: 40px;
   padding-bottom: 20px;
 }
 
@@ -109,9 +110,23 @@ img {
   text-decoration: none;
 }
 
-.watch {
+.set {
+  display: flex;
   flex: none;
-  width: 300px;
+  align-items: center;
+  gap: 10px;
+  width: 56%;
+}
+
+.lifter {
+  flex: 372;
+  aspect-ratio: 372 / 436;
+  background: url(/lifter.webp) 0 0 / 600% 500%;
+}
+
+.watch {
+  flex: 250;
+  min-width: 0;
 }
 
 .wave {
@@ -216,8 +231,9 @@ footer .container {
     gap: 32px;
   }
 
-  .watch {
-    width: 240px;
+  .set {
+    width: 100%;
+    max-width: 520px;
     align-self: center;
   }
 
