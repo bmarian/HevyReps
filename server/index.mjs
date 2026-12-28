@@ -24,6 +24,17 @@ const files = Object.fromEntries(readdirSync(folder).map(name => [
   { type: types[extname(name)] ?? 'application/octet-stream', body: readFileSync(new URL(name, folder)) },
 ]))
 
+const MAX_PER_MINUTE = 20
+const hits = new Map()
+setInterval(() => hits.clear(), 60_000)
+
+function tooMany(req) {
+  const ip = (req.headers['x-forwarded-for'] ?? '').split(',').at(-1).trim()
+  const key = ip.split(':').slice(0, 4).join(':')
+  hits.set(key, (hits.get(key) ?? 0) + 1)
+  return hits.get(key) > MAX_PER_MINUTE
+}
+
 async function readJson(req) {
   let body = ''
   for await (const chunk of req) {
@@ -47,6 +58,7 @@ createServer(async (req, res) => {
 
   const grant = req.method === 'POST' && grants[req.url]
   if (!grant) return reply(404, { error: 'not_found' })
+  if (tooMany(req)) return reply(503, { error: 'too_many_requests' })
 
   let params
   try {
@@ -60,7 +72,7 @@ createServer(async (req, res) => {
       body: new URLSearchParams({ ...params, client_id: HEVY_CLIENT_ID, client_secret: HEVY_CLIENT_SECRET }),
       signal: AbortSignal.timeout(10_000),
     })
-    reply(hevy.status, await hevy.text())
+    reply(hevy.status === 429 ? 503 : hevy.status, await hevy.text())
   } catch (e) {
     console.error(req.url, e.message)
     reply(502, { error: 'hevy_unreachable' })
