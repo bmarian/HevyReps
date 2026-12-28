@@ -1,4 +1,3 @@
-// accelerometer from one set of overhead press, 10 samples per second
 const samples = [
   -3, -6, -10, -13, -16, -20, -27, -37, -48, -51, -39, -20, -4, 4, 8, 15, 22, 29, 30, 28,
   23, 20, 17, 13, 7, 2, -1, -2, -3, -4, -4, -4, -5, -5, -2, 4, 6, 4, 1, 1,
@@ -14,7 +13,7 @@ const samples = [
   10, 3, -1, 0, 1, 4, 8, 12, 13, 13, 12, 12, 11, 10, 6, 8, 19, 39, 49, 31,
   -7, -45, -68, -73, -63, -49, -40, -33, -25, -18, -14, -11, -7,
 ]
-// the sample where each rep ends
+// rep end
 const reps = [86, 100, 114, 128, 142, 157, 172, 186, 201, 215]
 
 const points = samples.map((value, i) => `${i},${50 - value * 0.44}`)
