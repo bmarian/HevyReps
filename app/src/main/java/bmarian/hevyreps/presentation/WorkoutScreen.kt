@@ -353,7 +353,7 @@ private fun LogSet(app: HevyRepsApp, w: Workout, units: Units, onPick: (String, 
         if (measured != null && app.settings.saveSensorData && (ex.kind.reps || ex.kind == Kind.CARRY)) {
             val started = Instant.ofEpochMilli(w.setStartedAt ?: now)
             scope.launch(Dispatchers.IO) {
-                app.storage.save(ex, draft, measured, app.auth.username, started)
+                app.storage.save(ex, draft, measured, started)
             }
         }
         app.workouts.lastSet = null

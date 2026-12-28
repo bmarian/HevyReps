@@ -18,7 +18,7 @@ private val FILE_TIME = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss", Locale.US
 class SetStorage(context: Context) {
     private val dir = File(context.getExternalFilesDir(null), "sets")
 
-    fun save(exercise: WorkExercise, set: WorkSet, measured: Measured, user: String?, startedAt: Instant) {
+    fun save(exercise: WorkExercise, set: WorkSet, measured: Measured, startedAt: Instant) {
         val recording = measured.recording
         val counted = measured.reps
         val amount = if (exercise.kind.distance) "${set.meters ?: 0}m" else "${set.reps ?: 0}reps"
@@ -28,7 +28,7 @@ class SetStorage(context: Context) {
         File(folder, "${stamp}_${id}_$amount.csv").bufferedWriter().use { out ->
             out.appendLine("# exercise=$id")
             out.appendLine("# exercise_name=${exercise.title}")
-            out.appendLine("# labels=${user.orEmpty()}")
+            out.appendLine("# labels=")
             if (exercise.kind.distance) {
                 out.appendLine("# distance_m=${set.meters ?: 0}")
                 out.appendLine("# estimated_m=${measured.meters}")
